@@ -673,15 +673,23 @@ export function getPartyWebSocketBase() {
 
   const isSecure = window.location.protocol === 'https:';
   const proto = isSecure ? 'wss:' : 'ws:';
-  const hostname = window.location.hostname;
   const envWs = import.meta.env.VITE_WS_URL;
 
-  // Only use explicit VITE_WS_URL if it is NOT hardcoded to localhost while visiting from a remote LAN IP
-  if (envWs && (!envWs.includes('localhost') && !envWs.includes('127.0.0.1') || hostname === 'localhost' || hostname === '127.0.0.1')) {
-    return envWs;
+  if (envWs) {
+    return envWs.replace(/\/+$/, '');
   }
 
-  // Automatically connect using current browser host (e.g. ws://192.168.31.120:5173 or ws://192.168.31.120:1573)
+  if (API_BASE.startsWith('http://') || API_BASE.startsWith('https://')) {
+    try {
+      const apiUrl = new URL(API_BASE);
+      const wsProto = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${wsProto}//${apiUrl.host}`;
+    } catch {
+      // fall through
+    }
+  }
+
+  // Automatically connect using current browser host (e.g. ws://localhost:5173)
   return `${proto}//${window.location.host}`;
 }
 
