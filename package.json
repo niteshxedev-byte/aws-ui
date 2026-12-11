@@ -13,6 +13,7 @@
     "@reduxjs/toolkit": "^2.15.0",
     "@remixicon/react": "^4.9.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@vercel/analytics": "^2.0.1",
     "gsap": "^3.15.0",
     "locomotive-scroll": "^5.0.1",
     "react": "^19.3.1",
