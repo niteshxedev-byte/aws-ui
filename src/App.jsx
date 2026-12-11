@@ -24,6 +24,7 @@ import {
   getOrCreateDeviceId,
   getDeviceLabel,
   createDeviceSocket,
+  getStreamUrl,
   fetchCurrentUser,
   clearStoredAuth,
 } from './services/api';
@@ -243,7 +244,7 @@ export default function App() {
 
     if (!isSelfEcho && isThisDeviceActive && audioRef.current && playback.track?.videoId) {
       const audio = audioRef.current;
-      const expectedUrl = `/api/music/stream/${playback.track.videoId}`;
+      const expectedUrl = getStreamUrl(playback.track.videoId);
       const isNewSrc = !audio.src || !audio.src.endsWith(expectedUrl) || audio.error;
       if (isNewSrc) {
         audio.src = expectedUrl;
@@ -507,7 +508,7 @@ export default function App() {
             setCurrentTrack(first);
             setDuration(first.durationSecs || 180);
             if (audioRef.current && !audioRef.current.src && first.videoId) {
-              audioRef.current.src = `/api/music/stream/${first.videoId}`;
+              audioRef.current.src = getStreamUrl(first.videoId);
             }
           }
         }
@@ -644,7 +645,7 @@ export default function App() {
     const audio = audioRef.current;
     const vid = currentTrack?.videoId;
     if (audio && !audio.src && vid) {
-      audio.src = `/api/music/stream/${vid}`;
+      audio.src = getStreamUrl(vid);
     }
   }, [currentTrack?.videoId]);
 
@@ -695,7 +696,7 @@ export default function App() {
         }
         if (shouldResumePlay) {
           const vid = currentTrack?.videoId || 'QWfHUU4tz5c';
-          const expectedUrl = `/api/music/stream/${vid}`;
+          const expectedUrl = getStreamUrl(vid);
           if (!audioRef.current.src || !audioRef.current.src.endsWith(expectedUrl) || audioRef.current.error) {
             audioRef.current.src = expectedUrl;
           }
@@ -753,7 +754,7 @@ export default function App() {
   const playSong = async (song) => {
     if (!song) return;
     const trackVideoId = song.videoId || (song.id && !song.id.startsWith('song-') && !song.id.startsWith('hero-') && !song.id.startsWith('album-') ? song.id : null) || 'QWfHUU4tz5c';
-    const streamUrl = `/api/music/stream/${trackVideoId}`;
+    const streamUrl = getStreamUrl(trackVideoId);
 
     let coverUrl = song.cover || song.bgImage;
     if (!coverUrl || coverUrl.includes('cream-mw2')) {
@@ -955,7 +956,7 @@ export default function App() {
 
     if (isCurrentlyPaused) {
       const vid = currentTrack?.videoId || 'QWfHUU4tz5c';
-      const expectedUrl = `/api/music/stream/${vid}`;
+      const expectedUrl = getStreamUrl(vid);
       if (!audioRef.current.src || !audioRef.current.src.endsWith(expectedUrl) || audioRef.current.error) {
         audioRef.current.src = expectedUrl;
       }
@@ -1089,7 +1090,7 @@ export default function App() {
     const currentVideoId = currentTrackRef.current?.videoId || currentTrackRef.current?.id;
     const targetSec = pb.positionMs !== undefined ? Math.max(0, Math.floor(pb.positionMs / 1000)) : 0;
 
-    const expectedStreamUrl = incomingVideoId ? `/api/music/stream/${incomingVideoId}` : null;
+    const expectedStreamUrl = incomingVideoId ? getStreamUrl(incomingVideoId) : null;
     const isAudioLoadedForThisTrack = expectedStreamUrl && audioRef.current?.src && audioRef.current.src.endsWith(expectedStreamUrl);
 
     // 2. If new track received from party

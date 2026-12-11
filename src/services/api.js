@@ -1,4 +1,8 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
+
+export function getStreamUrl(videoId) {
+  return `${API_BASE}/music/stream/${videoId}`;
+}
 
 // ==========================================
 // Session & Auth Storage Helpers
