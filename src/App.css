@@ -1,0 +1,12 @@
+/* App layout specific utilities */
+.font-specimen-box {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.font-preview-canvas {
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+}
+
+.letter-overlay {
+  mix-blend-mode: screen;
+}

@@ -1,0 +1,261 @@
+@import "tailwindcss";
+@import "./fonts.css";
+@import "swiper/css";
+@import "swiper/css/navigation";
+@import "swiper/css/pagination";
+@import "swiper/css/free-mode";
+@import "locomotive-scroll/locomotive-scroll.css";
+
+@theme {
+  --font-display: 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'SF Pro Text', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.font-display {
+  font-family: 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif !important;
+}
+
+:root {
+  --bg-main: #121212;
+  --bg-sidebar: #171717;
+  --bg-card: #1C1C1E;
+  --bg-card-hover: #262629;
+  --bg-player: rgba(30, 30, 32, 0.92);
+  --border-subtle: #28282A;
+  --border-focus: #FA233B;
+  --text-primary: #FFFFFF;
+  --text-secondary: #A1A1A6;
+  --text-muted: #6E6E73;
+  --accent-apple-music: #FA2D48;
+  --accent-apple-hover: #E0263E;
+
+  font-family: 'SF Pro Text', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size-adjust: from-font;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  line-height: 1.5;
+  min-height: 100vh;
+  overflow-x: hidden;
+  user-select: none;
+}
+
+/* Headings use SF Pro Display */
+h1,
+h2,
+h3,
+h4 {
+  font-family: 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+p,
+blockquote {
+  text-wrap: pretty;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #333336;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #55555A;
+}
+
+/* Swiper Apple Styling Overrides */
+.swiper {
+  width: 100%;
+  padding-bottom: 8px !important;
+  overflow: hidden !important;
+}
+
+.swiper-slide {
+  height: auto;
+  box-sizing: border-box;
+}
+
+.swiper-button-next,
+.swiper-button-prev {
+  width: 32px !important;
+  height: 32px !important;
+  background: rgba(30, 30, 32, 0.75) !important;
+  backdrop-filter: blur(12px) !important;
+  border-radius: 50% !important;
+  color: #FFFFFF !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5) !important;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  z-index: 20 !important;
+}
+
+.swiper-button-prev {
+  left: 12px !important;
+}
+
+.swiper-button-next {
+  right: 12px !important;
+}
+
+.swiper-button-next:hover,
+.swiper-button-prev:hover {
+  background: rgba(50, 50, 55, 0.95) !important;
+  transform: scale(1.08);
+}
+
+.swiper-button-disabled {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.swiper-button-next::after,
+.swiper-button-prev::after {
+  font-size: 11px !important;
+  font-weight: 800 !important;
+}
+
+.swiper-pagination {
+  display: none !important;
+}
+
+/* Apple Music Equalizer Waveform Animations */
+@keyframes eq1 {
+
+  0%,
+  100% {
+    height: 4px;
+  }
+
+  50% {
+    height: 18px;
+  }
+}
+
+@keyframes eq2 {
+
+  0%,
+  100% {
+    height: 16px;
+  }
+
+  50% {
+    height: 6px;
+  }
+}
+
+@keyframes eq3 {
+
+  0%,
+  100% {
+    height: 8px;
+  }
+
+  50% {
+    height: 20px;
+  }
+}
+
+@keyframes eq4 {
+
+  0%,
+  100% {
+    height: 17px;
+  }
+
+  50% {
+    height: 5px;
+  }
+}
+
+.eq-bar-1 {
+  animation: eq1 0.65s ease-in-out infinite;
+}
+
+.eq-bar-2 {
+  animation: eq2 0.5s ease-in-out infinite;
+}
+
+.eq-bar-3 {
+  animation: eq3 0.75s ease-in-out infinite;
+}
+
+.eq-bar-4 {
+  animation: eq4 0.6s ease-in-out infinite;
+}
+
+.eq-bar-paused {
+  animation-play-state: paused !important;
+  height: 4px !important;
+}
+
+/* Custom scrub bar slider styling */
+.music-scrub-input {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.music-scrub-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.music-scrub-container:hover .music-scrub-input::-webkit-slider-thumb {
+  opacity: 1;
+  transform: scale(1.15);
+}
+
+/* Skeleton shimmer placeholder (respects prefers-reduced-motion) */
+@keyframes skeleton-wave {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 25%,
+    rgba(255, 255, 255, 0.1) 50%,
+    rgba(255, 255, 255, 0.04) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-wave 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer {
+    animation: none;
+    background: rgba(255, 255, 255, 0.06);
+  }
+}
