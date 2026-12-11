@@ -1,6 +1,39 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import gsap from 'gsap';
 import { RiFocus3Line } from '@remixicon/react';
+
+function buildLineWords(line, nextLine) {
+  if (!line || !line.text) return [];
+  if (Array.isArray(line.words) && line.words.length > 0) {
+    return line.words.map((w, idx) => {
+      const start = Number(w.start ?? w.time ?? line.time);
+      const nextWord = line.words[idx + 1];
+      const fallbackEnd = nextWord ? Number(nextWord.start ?? nextWord.time) : start + 0.45;
+      const end = Math.max(start + 0.08, Number(w.end ?? fallbackEnd));
+      return { text: w.text ?? w.word ?? '', start, end };
+    });
+  }
+
+  const tokens = line.text.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
+
+  const lineStart = Number(line.time) || 0;
+  const rawDuration = nextLine ? Number(nextLine.time) - lineStart : 4.2;
+  const lineDuration = Math.max(0.6, rawDuration);
+  const singDuration = lineDuration - Math.min(0.32, lineDuration * 0.08);
+
+  const weights = tokens.map((t) => t.length + 1.5);
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+
+  let cursor = lineStart;
+  return tokens.map((token, idx) => {
+    const dur = (weights[idx] / totalWeight) * singDuration;
+    const start = cursor;
+    const end = start + Math.max(0.08, dur);
+    cursor = end;
+    return { text: token, start, end };
+  });
+}
 
 /**
  * LyricsPanel — Apple Music Ultra-Smooth Time-Synced Karaoke Lyrics
@@ -24,7 +57,8 @@ export default function LyricsPanel({
 }) {
   const containerRef = useRef(null);
   const lineRefs = useRef({});
-  const activeLineTextRef = useRef(null);
+  const activeWordRefs = useRef([]);
+  const activeWordsRef = useRef([]);
   const isUserInteractingRef = useRef(false);
   const userScrollTimeoutRef = useRef(null);
   const [isUserScrolledAway, setIsUserScrolledAway] = useState(false);
@@ -69,6 +103,16 @@ export default function LyricsPanel({
     activeIndexRef.current = activeIndex;
   }, [lyrics, activeIndex]);
 
+  const activeLineWords = useMemo(() => {
+    if (activeIndex < 0 || activeIndex >= lyrics.length) return [];
+    return buildLineWords(lyrics[activeIndex], lyrics[activeIndex + 1]);
+  }, [lyrics, activeIndex]);
+
+  useEffect(() => {
+    activeWordsRef.current = activeLineWords;
+    activeWordRefs.current = activeWordRefs.current.slice(0, activeLineWords.length);
+  }, [activeLineWords]);
+
   // Track parent audio time updates
   useEffect(() => {
     lastAudioRef.current = { audioTime: currentTime, timestamp: performance.now() };
@@ -87,9 +131,33 @@ export default function LyricsPanel({
 
   // Steered high-frequency animation clock — writes straight onto DOM without React state per frame
   useEffect(() => {
+    const applyWordProgress = (effectiveAudioTime) => {
+      const words = activeWordsRef.current;
+      for (let i = 0; i < words.length; i++) {
+        const span = activeWordRefs.current[i];
+        if (!span) continue;
+        const w = words[i];
+        let pct;
+        let isWordActive = false;
+
+        if (effectiveAudioTime >= w.end) {
+          pct = '100.0';
+        } else if (effectiveAudioTime <= w.start) {
+          pct = '0.0';
+        } else {
+          isWordActive = true;
+          const progress = (effectiveAudioTime - w.start) / Math.max(0.08, w.end - w.start);
+          pct = (Math.min(1, Math.max(0, progress)) * 100).toFixed(1);
+        }
+
+        span.style.setProperty('--word-pct', `${pct}%`);
+        span.style.transform = isWordActive ? 'translateY(-1.5px)' : 'translateY(0px)';
+      }
+    };
+
     if (!isPlaying) {
-      if (activeLineTextRef.current) {
-        activeLineTextRef.current.style.setProperty('--sweep-pct', '100%');
+      if (lastAudioRef.current) {
+        applyWordProgress(lastAudioRef.current.audioTime);
       }
       return;
     }
@@ -126,18 +194,9 @@ export default function LyricsPanel({
         }
       }
 
-      // Update the liquid sweep gradient directly on the active line's DOM node (60fps/120fps)
-      if (activeLineTextRef.current && currIdx >= 0 && currIdx < currentLyrics.length) {
-        const line = currentLyrics[currIdx];
-        const lineStart = line.time;
-        const nextLine = currentLyrics[currIdx + 1];
-        const rawDuration = nextLine ? (nextLine.time - lineStart) : 4.5;
-        const lineDuration = Math.max(0.6, rawDuration);
-        const elapsed = Math.max(0, effectiveAudioTime - lineStart);
-        const progress = Math.min(1, Math.max(0, elapsed / lineDuration));
-        const pct = (progress * 100).toFixed(1);
-
-        activeLineTextRef.current.style.setProperty('--sweep-pct', `${pct}%`);
+      // Update per-word liquid sweep directly on each word's DOM node (60fps/120fps)
+      if (activeIndexRef.current >= 0 && activeIndexRef.current < currentLyrics.length) {
+        applyWordProgress(effectiveAudioTime);
       }
 
       rafId = requestAnimationFrame(tick);
@@ -145,7 +204,7 @@ export default function LyricsPanel({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying]);
+  }, [isPlaying, activeLineWords]);
 
   // Velvet kinetic auto-centering using GSAP power3.out easing
   const scrollToActive = useCallback((instant = false) => {
@@ -334,26 +393,31 @@ export default function LyricsPanel({
                       style={{ animationDuration: '1.2s', animationDelay: '0.4s' }}
                     />
                   </div>
+                ) : isActive ? (
+                  <p className="flex flex-wrap gap-x-[0.28em] gap-y-1 text-2xl sm:text-3xl md:text-4xl lg:text-[40px] leading-snug tracking-tight select-none drop-shadow-[0_4px_28px_rgba(255,255,255,0.30)]">
+                    {activeLineWords.map((word, wIdx) => (
+                      <span
+                        key={`${idx}-w-${wIdx}`}
+                        ref={(el) => {
+                          activeWordRefs.current[wIdx] = el;
+                        }}
+                        style={{
+                          backgroundImage:
+                            'linear-gradient(to right, #FFFFFF 0%, #FFFFFF var(--word-pct, 0%), rgba(255, 255, 255, 0.38) calc(var(--word-pct, 0%) + 14%), rgba(255, 255, 255, 0.34) 100%)',
+                          WebkitBackgroundClip: 'text',
+                          WebkitTextFillColor: 'transparent',
+                        }}
+                        className="inline-block transition-transform duration-150 ease-out will-change-transform"
+                      >
+                        {word.text}
+                      </span>
+                    ))}
+                  </p>
                 ) : (
                   <p
-                    ref={isActive ? activeLineTextRef : null}
-                    style={
-                      isActive
-                        ? {
-                            backgroundImage:
-                              'linear-gradient(to right, #FFFFFF 0%, #FFFFFF var(--sweep-pct, 0%), rgba(255, 255, 255, 0.42) calc(var(--sweep-pct, 0%) + 12%), rgba(255, 255, 255, 0.35) 100%)',
-                            WebkitBackgroundClip: 'text',
-                            WebkitTextFillColor: 'transparent',
-                          }
-                        : {}
-                    }
                     className={`text-2xl sm:text-3xl md:text-4xl lg:text-[40px] leading-snug tracking-tight select-none transition-transform duration-200 ${
-                      isActive
-                        ? 'drop-shadow-[0_4px_28px_rgba(255,255,255,0.30)]'
-                        : isPassed
-                        ? 'text-white/45'
-                        : 'text-white/35'
-                    } ${hoveredIdx === idx && !isActive ? 'translate-x-1.5' : ''}`}
+                      isPassed ? 'text-white/45' : 'text-white/35'
+                    } ${hoveredIdx === idx ? 'translate-x-1.5' : ''}`}
                   >
                     {line.text}
                   </p>
