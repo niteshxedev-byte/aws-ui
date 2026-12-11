@@ -141,13 +141,13 @@ export default function LyricsPanel({
         let isWordActive = false;
 
         if (effectiveAudioTime >= w.end) {
-          pct = '100.0';
+          pct = '114.0';
         } else if (effectiveAudioTime <= w.start) {
           pct = '0.0';
         } else {
           isWordActive = true;
           const progress = (effectiveAudioTime - w.start) / Math.max(0.08, w.end - w.start);
-          pct = (Math.min(1, Math.max(0, progress)) * 100).toFixed(1);
+          pct = (Math.min(1, Math.max(0, progress)) * 114).toFixed(1);
         }
 
         span.style.setProperty('--word-pct', `${pct}%`);
@@ -403,7 +403,7 @@ export default function LyricsPanel({
                         }}
                         style={{
                           backgroundImage:
-                            'linear-gradient(to right, #FFFFFF 0%, #FFFFFF var(--word-pct, 0%), rgba(255, 255, 255, 0.38) calc(var(--word-pct, 0%) + 14%), rgba(255, 255, 255, 0.34) 100%)',
+                            'linear-gradient(to right, #FFFFFF 0%, #FFFFFF calc(var(--word-pct, 0%) - 14%), rgba(255, 255, 255, 0.36) var(--word-pct, 0%), rgba(255, 255, 255, 0.36) 100%)',
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
                         }}
