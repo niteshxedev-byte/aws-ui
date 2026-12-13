@@ -11,8 +11,8 @@ export default function HeroCarousel({ items = [], onPlayTrack, isLoading = fals
         className="select-none anim-fade-in hero-swiper-container"
       >
         <span className="sr-only">Loading featured releases...</span>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((i) => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+          {[1, 2, 3].map((i) => (
             <div key={i} aria-hidden="true" className="flex flex-col">
               <div className="flex flex-col justify-end space-y-1.5 mb-2 min-h-[46px] w-full">
                 <div className="h-2.5 w-20 rounded skeleton-shimmer" />
@@ -50,15 +50,15 @@ export default function HeroCarousel({ items = [], onPlayTrack, isLoading = fals
           momentumBounce: false,
         }}
         breakpoints={{
-          320: { slidesPerView: 1.15, spaceBetween: 12 },
-          480: { slidesPerView: 1.4, spaceBetween: 14 },
-          640: { slidesPerView: 1.8, spaceBetween: 14 },
-          768: { slidesPerView: 2.2, spaceBetween: 16 },
-          1024: { slidesPerView: 2.6, spaceBetween: 16 },
-          1280: { slidesPerView: 3.2, spaceBetween: 18 },
-          1536: { slidesPerView: 3.6, spaceBetween: 20 },
-          1920: { slidesPerView: 4.2, spaceBetween: 22 },
-          2560: { slidesPerView: 5.2, spaceBetween: 24 },
+          320: { slidesPerView: 1.08, spaceBetween: 14 },
+          480: { slidesPerView: 1.22, spaceBetween: 16 },
+          640: { slidesPerView: 1.45, spaceBetween: 16 },
+          768: { slidesPerView: 1.75, spaceBetween: 18 },
+          1024: { slidesPerView: 2.05, spaceBetween: 20 },
+          1280: { slidesPerView: 2.35, spaceBetween: 22 },
+          1536: { slidesPerView: 2.65, spaceBetween: 24 },
+          1920: { slidesPerView: 3.1, spaceBetween: 26 },
+          2560: { slidesPerView: 3.6, spaceBetween: 28 },
         }}
         autoplay={{
           delay: 5000,
@@ -80,7 +80,7 @@ export default function HeroCarousel({ items = [], onPlayTrack, isLoading = fals
                   {item.category}
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <h2 className={`text-sm sm:text-base font-bold tracking-tight line-clamp-1 leading-tight ${item.titleColor || 'text-white'}`}>
+                  <h2 className={`text-base sm:text-lg font-bold tracking-tight line-clamp-1 leading-tight ${item.titleColor || 'text-white'}`}>
                     {item.title}
                   </h2>
                   {item.subtitle && (
@@ -112,12 +112,12 @@ export default function HeroCarousel({ items = [], onPlayTrack, isLoading = fals
                     {item.caption}
                   </span>
 
-                  {/* Subtle Apple Play Button (revealed on hover) */}
+                  {/* Subtle Play Button (revealed on hover) */}
                   <div
-                    className="flex justify-center items-center bg-[#FA2D48] opacity-0 group-hover:opacity-100 shadow-lg ml-2 rounded-full w-8 h-8 text-white scale-90 group-hover:scale-100 transition-all duration-200 transform shrink-0"
+                    className="flex justify-center items-center bg-[#FA2D48] opacity-0 group-hover:opacity-100 shadow-lg ml-2 rounded-full w-10 h-10 text-white scale-90 group-hover:scale-100 transition-all duration-200 transform shrink-0"
                     title="Play"
                   >
-                    <RiPlayFill className="ml-0.5 w-4 h-4 text-white" />
+                    <RiPlayFill className="ml-0.5 w-5 h-5 text-white" />
                   </div>
                 </div>
               </div>

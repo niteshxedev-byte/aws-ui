@@ -388,12 +388,6 @@ export default function FullScreenPlayer({
     return () => {
       clearTimeout(timer);
     };
-    if (isYtApiLoaded) {
-      const timer = setTimeout(setupPlayer, 100);
-      return () => {
-        clearTimeout(timer);
-      };
-    }
   }, [isVideoMode, isYtApiLoaded, setupPlayer]);
 
   // When track ACTUALLY changes to a DIFFERENT song while video is active, load new video seamlessly starting at 00:00

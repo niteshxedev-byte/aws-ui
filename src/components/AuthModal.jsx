@@ -10,7 +10,6 @@ import {
   RiErrorWarningLine,
   RiCheckLine,
   RiLoader4Line,
-  RiSparklingLine,
   RiMusic2Fill,
 } from '@remixicon/react';
 import { loginUser, registerUser, verifyRegisterOtp, forgotPasswordApi, resetPasswordApi } from '../services/api';
@@ -113,18 +112,6 @@ export default function AuthModal({
 
   const strengthLabels = ['Too short', 'Weak', 'Good', 'Strong'];
   const strengthColors = ['bg-red-500', 'bg-amber-500', 'bg-yellow-400', 'bg-emerald-500'];
-
-  // Demo auto-fill helpers for testing two different accounts
-  const handleFillDemo = (account = 1) => {
-    if (account === 1) {
-      setSignInIdentifier('testuser_demo');
-      setSignInPassword('Password123!');
-    } else {
-      setSignInIdentifier('listener_two');
-      setSignInPassword('Password123!');
-    }
-    setErrorMsg('');
-  };
 
   const handleSignInSubmit = async (e) => {
     e.preventDefault();
@@ -308,9 +295,13 @@ export default function AuthModal({
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
+      {/*
+        Added `max-h-[90vh] overflow-y-auto scrollbar-none`
+        This prevents the modal from ever stretching past the screen height
+      */}
       <div
         ref={modalRef}
-        className="relative bg-[#161619]/95 shadow-[0_24px_70px_rgba(0,0,0,0.85)] backdrop-blur-3xl border border-white/10 rounded-2xl w-full max-w-[440px] overflow-hidden text-white transition-all"
+        className="relative bg-[#161619]/95 shadow-[0_24px_70px_rgba(0,0,0,0.85)] backdrop-blur-3xl border border-white/10 rounded-2xl w-full max-w-[440px] max-h-[90vh] overflow-y-auto scrollbar-none text-white transition-all"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header Glow & Apple Badge */}
@@ -319,13 +310,14 @@ export default function AuthModal({
         {/* Close Button */}
         <button
           onClick={onClose}
-          className="top-4 right-4 absolute flex justify-center items-center bg-[#242428] hover:bg-[#2F2F35] rounded-full w-8 h-8 text-[#9E9EA4] hover:text-white transition-all cursor-pointer"
+          className="top-4 right-4 absolute flex justify-center items-center bg-[#242428] hover:bg-[#2F2F35] rounded-full w-8 h-8 text-[#9E9EA4] hover:text-white transition-all cursor-pointer z-10"
           aria-label="Close dialog"
         >
           <RiCloseLine className="w-5 h-5" />
         </button>
 
-        <div className="space-y-5 p-6 sm:p-8">
+        {/* Reduced padding from p-6 sm:p-8 to p-5 sm:p-7 */}
+        <div className="space-y-4 p-5 sm:p-7">
           {/* Brand Header */}
           <div className="space-y-1.5 pt-1 text-center">
             <div className="inline-flex justify-center items-center bg-gradient-to-br from-[#FA2D48] to-[#9333EA] shadow-[#FA2D48]/20 shadow-lg mb-1 rounded-2xl w-12 h-12">
@@ -337,7 +329,7 @@ export default function AuthModal({
             <p className="mx-auto max-w-[340px] text-[#9E9EA4] text-xs leading-relaxed">
               {mode === 'signin'
                 ? 'Sync your favorites, customized playlists, and join Listen Together parties.'
-                : 'One music identity for unlimited streaming, cloud library, and shared sessions.'}
+                : 'One music identity for unlimited streaming, and you can use Other Features'}
             </p>
           </div>
 
@@ -393,7 +385,7 @@ export default function AuthModal({
 
           {/* OTP VERIFICATION & PASSWORD RESET FLOWS */}
           {otpStep === 'register-otp' && (
-            <form onSubmit={handleVerifyRegisterOtp} className="space-y-4">
+            <form onSubmit={handleVerifyRegisterOtp} className="space-y-4 pt-2">
               <p className="text-[#9E9EA4] text-xs">
                 Enter the 6-digit code sent to <span className="font-semibold text-white">{registerEmail}</span>.
               </p>
@@ -404,20 +396,20 @@ export default function AuthModal({
                 value={otpInput}
                 onChange={(e) => setOtpInput(e.target.value)}
                 placeholder="6-digit verification code"
-                className="bg-[#1F1F24] px-4 py-3 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none w-full font-mono text-white text-lg text-center tracking-widest"
+                className="bg-[#1F1F24] px-4 py-2.5 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none w-full font-mono text-white text-base text-center tracking-widest"
                 required
               />
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex justify-center items-center space-x-2 bg-[#FA2D48] hover:bg-[#e4263f] disabled:opacity-60 py-3 rounded-xl w-full font-semibold text-white text-sm cursor-pointer"
+                className="flex justify-center items-center space-x-2 bg-[#FA2D48] hover:bg-[#e4263f] disabled:opacity-60 py-2.5 rounded-xl w-full font-semibold text-white text-sm cursor-pointer"
               >
                 {isSubmitting ? <RiLoader4Line className="w-4 h-4 animate-spin" /> : <span>Verify & Create Account</span>}
               </button>
               <button
                 type="button"
                 onClick={() => { setOtpStep(null); setErrorMsg(''); setSuccessMsg(''); }}
-                className="w-full text-[#9E9EA4] hover:text-white text-xs text-center cursor-pointer"
+                className="w-full text-[#9E9EA4] hover:text-white text-xs text-center cursor-pointer pt-1"
               >
                 Back to registration
               </button>
@@ -425,7 +417,7 @@ export default function AuthModal({
           )}
 
           {otpStep === 'forgot-email' && (
-            <form onSubmit={handleSendResetOtp} className="space-y-4">
+            <form onSubmit={handleSendResetOtp} className="space-y-4 pt-2">
               <p className="text-[#9E9EA4] text-xs">
                 Enter your account email to receive a 6-digit password reset code.
               </p>
@@ -440,14 +432,14 @@ export default function AuthModal({
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex justify-center items-center space-x-2 bg-[#FA2D48] hover:bg-[#e4263f] disabled:opacity-60 py-3 rounded-xl w-full font-semibold text-white text-sm cursor-pointer"
+                className="flex justify-center items-center space-x-2 bg-[#FA2D48] hover:bg-[#e4263f] disabled:opacity-60 py-2.5 rounded-xl w-full font-semibold text-white text-sm cursor-pointer"
               >
                 {isSubmitting ? <RiLoader4Line className="w-4 h-4 animate-spin" /> : <span>Send Reset Code</span>}
               </button>
               <button
                 type="button"
                 onClick={() => { setOtpStep(null); setErrorMsg(''); setSuccessMsg(''); }}
-                className="w-full text-[#9E9EA4] hover:text-white text-xs text-center cursor-pointer"
+                className="w-full text-[#9E9EA4] hover:text-white text-xs text-center cursor-pointer pt-1"
               >
                 Back to Sign In
               </button>
@@ -455,7 +447,7 @@ export default function AuthModal({
           )}
 
           {otpStep === 'reset-otp' && (
-            <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
+            <form onSubmit={handleResetPasswordSubmit} className="space-y-4 pt-2">
               <p className="text-[#9E9EA4] text-xs">
                 Enter the 6-digit code sent to <span className="font-semibold text-white">{resetEmail}</span> and choose a new password.
               </p>
@@ -466,7 +458,7 @@ export default function AuthModal({
                 value={otpInput}
                 onChange={(e) => setOtpInput(e.target.value)}
                 placeholder="6-digit OTP"
-                className="bg-[#1F1F24] px-4 py-2.5 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none w-full font-mono text-white text-base text-center tracking-widest"
+                className="bg-[#1F1F24] px-4 py-2 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none w-full font-mono text-white text-base text-center tracking-widest"
                 required
               />
               <input
@@ -474,13 +466,13 @@ export default function AuthModal({
                 value={newResetPassword}
                 onChange={(e) => setNewResetPassword(e.target.value)}
                 placeholder="New password (min 6 characters)"
-                className="bg-[#1F1F24] px-4 py-2.5 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none w-full text-white text-sm"
+                className="bg-[#1F1F24] px-4 py-2 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none w-full text-white text-sm"
                 required
               />
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex justify-center items-center space-x-2 bg-[#FA2D48] hover:bg-[#e4263f] disabled:opacity-60 py-3 rounded-xl w-full font-semibold text-white text-sm cursor-pointer"
+                className="flex justify-center items-center space-x-2 bg-[#FA2D48] hover:bg-[#e4263f] disabled:opacity-60 py-2.5 rounded-xl w-full font-semibold text-white text-sm cursor-pointer"
               >
                 {isSubmitting ? <RiLoader4Line className="w-4 h-4 animate-spin" /> : <span>Reset Password</span>}
               </button>
@@ -489,10 +481,10 @@ export default function AuthModal({
 
           {/* SIGN IN FORM */}
           {!otpStep && mode === 'signin' && (
-            <form onSubmit={handleSignInSubmit} className="space-y-4">
-              <div className="space-y-1.5">
+            <form onSubmit={handleSignInSubmit} className="space-y-3.5">
+              <div className="space-y-1">
                 <label className="block font-medium text-[#9E9EA4] text-[11px] uppercase tracking-wider">
-                  Email or Username
+                  Email
                 </label>
                 <div className="relative flex items-center">
                   <div className="left-3 absolute text-[#7E7E84] pointer-events-none">
@@ -503,41 +495,19 @@ export default function AuthModal({
                     type="text"
                     value={signInIdentifier}
                     onChange={(e) => setSignInIdentifier(e.target.value)}
-                    placeholder="name@example.com or username"
-                    className="bg-[#1F1F24] py-2.5 pr-4 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
+                    placeholder="email@example.com "
+                    className="bg-[#1F1F24] py-2 pr-4 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
                     autoComplete="username"
                     required
                   />
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <div className="flex justify-between items-center">
                   <label className="block font-medium text-[#9E9EA4] text-[11px] uppercase tracking-wider">
                     Password
                   </label>
-                  <div className="flex items-center space-x-2">
-                    <span className="text-[#71717A] text-[10px]">Quick fill:</span>
-                    <button
-                      type="button"
-                      onClick={() => handleFillDemo(1)}
-                      className="flex items-center space-x-0.5 text-[#FA2D48] text-[10px] hover:text-[#fb4d64] hover:underline cursor-pointer"
-                      title="Fill Account 1 (testuser_demo)"
-                    >
-                      <RiSparklingLine className="w-2.5 h-2.5" />
-                      <span>Account 1</span>
-                    </button>
-                    <span className="text-[#3F3F46] text-[10px]">|</span>
-                    <button
-                      type="button"
-                      onClick={() => handleFillDemo(2)}
-                      className="flex items-center space-x-0.5 text-[#FA2D48] text-[10px] hover:text-[#fb4d64] hover:underline cursor-pointer"
-                      title="Fill Account 2 (listener_two)"
-                    >
-                      <RiSparklingLine className="w-2.5 h-2.5" />
-                      <span>Account 2</span>
-                    </button>
-                  </div>
                 </div>
                 <div className="relative flex items-center">
                   <div className="left-3 absolute text-[#7E7E84] pointer-events-none">
@@ -548,7 +518,7 @@ export default function AuthModal({
                     value={signInPassword}
                     onChange={(e) => setSignInPassword(e.target.value)}
                     placeholder="Enter your password"
-                    className="bg-[#1F1F24] py-2.5 pr-10 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
+                    className="bg-[#1F1F24] py-2 pr-10 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
                     autoComplete="current-password"
                     required
                   />
@@ -561,7 +531,7 @@ export default function AuthModal({
                     {showPassword ? <RiEyeOffLine className="w-4 h-4" /> : <RiEyeLine className="w-4 h-4" />}
                   </button>
                 </div>
-                <div className="flex justify-end pt-1">
+                <div className="flex justify-end pt-0.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -593,10 +563,12 @@ export default function AuthModal({
             </form>
           )}
 
-          {/* SIGN UP FORM */}
+          {/* SIGN UP FORM (Compact version) */}
           {!otpStep && mode === 'signup' && (
             <form onSubmit={handleSignUpSubmit} className="space-y-3.5">
-              <div className="space-y-1.5">
+
+              {/* Username */}
+              <div className="space-y-1">
                 <label className="block font-medium text-[#9E9EA4] text-[11px] uppercase tracking-wider">
                   Username
                 </label>
@@ -609,15 +581,16 @@ export default function AuthModal({
                     type="text"
                     value={registerUserName}
                     onChange={(e) => setRegisterUserName(e.target.value)}
-                    placeholder="e.g. nitesh_music"
-                    className="bg-[#1F1F24] py-2.5 pr-4 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
+                    placeholder="e.g. Enter Username"
+                    className="bg-[#1F1F24] py-2 pr-4 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
                     autoComplete="username"
                     required
                   />
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              {/* Email */}
+              <div className="space-y-1">
                 <label className="block font-medium text-[#9E9EA4] text-[11px] uppercase tracking-wider">
                   Email Address
                 </label>
@@ -630,14 +603,15 @@ export default function AuthModal({
                     value={registerEmail}
                     onChange={(e) => setRegisterEmail(e.target.value)}
                     placeholder="name@example.com"
-                    className="bg-[#1F1F24] py-2.5 pr-4 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
+                    className="bg-[#1F1F24] py-2 pr-4 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
                     autoComplete="email"
                     required
                   />
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              {/* Password */}
+              <div className="space-y-1">
                 <label className="block font-medium text-[#9E9EA4] text-[11px] uppercase tracking-wider">
                   Password
                 </label>
@@ -650,7 +624,7 @@ export default function AuthModal({
                     value={registerPassword}
                     onChange={(e) => setRegisterPassword(e.target.value)}
                     placeholder="Create a strong password"
-                    className="bg-[#1F1F24] py-2.5 pr-10 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
+                    className="bg-[#1F1F24] py-2 pr-10 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
                     autoComplete="new-password"
                     required
                   />
@@ -666,7 +640,7 @@ export default function AuthModal({
 
                 {/* Password Strength Indicator */}
                 {registerPassword && (
-                  <div className="space-y-1 pt-1">
+                  <div className="space-y-0.5 pt-1">
                     <div className="gap-1.5 grid grid-cols-4 h-1">
                       {[0, 1, 2, 3].map((lvl) => (
                         <div
@@ -686,7 +660,8 @@ export default function AuthModal({
                 )}
               </div>
 
-              <div className="space-y-1.5">
+              {/* Confirm Password */}
+              <div className="space-y-1">
                 <label className="block font-medium text-[#9E9EA4] text-[11px] uppercase tracking-wider">
                   Confirm Password
                 </label>
@@ -699,13 +674,14 @@ export default function AuthModal({
                     value={registerConfirmPassword}
                     onChange={(e) => setRegisterConfirmPassword(e.target.value)}
                     placeholder="Re-type your password"
-                    className="bg-[#1F1F24] py-2.5 pr-4 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
+                    className="bg-[#1F1F24] py-2 pr-4 pl-9 border border-[#2F2F36] focus:border-[#FA2D48] rounded-xl outline-none focus:ring-[#FA2D48] focus:ring-1 w-full text-white text-sm transition-all placeholder-[#686870]"
                     autoComplete="new-password"
                     required
                   />
                 </div>
               </div>
 
+              {/* Submit Button */}
               <button
                 type="submit"
                 disabled={isSubmitting}

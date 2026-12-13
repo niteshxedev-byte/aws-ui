@@ -2,51 +2,176 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import gsap from 'gsap';
 import { RiFocus3Line } from '@remixicon/react';
 
+// -----------------------------------------------------------------------------
+// Tuning Constants
+// -----------------------------------------------------------------------------
+const WORD_MIN_DURATION_SEC           = 0.08;
+const WORD_FALLBACK_DURATION_SEC      = 0.45;
+const LINE_FALLBACK_DURATION_SEC      = 4.2;
+const LINE_MIN_DURATION_SEC           = 0.6;
+const SING_TRIM_RATIO                 = 0.08;
+const SING_TRIM_MAX_SEC               = 0.32;
+const TOKEN_LENGTH_WEIGHT_BONUS       = 1.5;
+
+const WORD_SWEEP_MAX_PERCENT          = 114;
+const WORD_SWEEP_SOFT_EDGE_PERCENT    = 14;
+
+const MAX_FRAME_DELTA_SEC             = 0.4;
+
+const ACTIVE_LINE_FOCAL_RATIO         = 0.36;
+const SCROLL_ANIMATION_SEC            = 0.82;
+const INSTANT_RESET_ANIMATION_SEC     = 0.6;
+const AUTO_RESYNC_DELAY_MS            = 3500;
+
+// -----------------------------------------------------------------------------
+// Depth of Field Tiers
+// -----------------------------------------------------------------------------
+const DEPTH_OF_FIELD_TIERS = {
+  active: { blur: 'blur(0px)',   scale: 'scale(1.2)', opacity: 1    },
+  near:   { blur: 'blur(0.6px)', scale: 'scale(0.9)',   opacity: 0.68 },
+  mid:    { blur: 'blur(0.8px)', scale: 'scale(0.8)', opacity: 0.56 },
+  far:    { blur: 'blur(1px)',   scale: 'scale(0.7)', opacity: 0.38 },
+  hidden: { blur: 'blur(1.2px)',   scale: 'scale(0.6)', opacity: 0.26 }, // Added to hide lines beyond the window
+};
+
+const WORD_SWEEP_GRADIENT =
+  'linear-gradient(to right, #FFFFFF 0%, #FFFFFF calc(var(--word-pct, 0%) - ' +
+  WORD_SWEEP_SOFT_EDGE_PERCENT +
+  '%), rgba(255, 255, 255, 0.36) var(--word-pct, 0%), rgba(255, 255, 255, 0.36) 100%)';
+
+// -----------------------------------------------------------------------------
+// Helper Functions
+// -----------------------------------------------------------------------------
+
+function findActiveLineIndex(lyrics, currentTime) {
+  let lastReachedLineIndex = -1;
+  for (let lineIndex = 0; lineIndex < lyrics.length; lineIndex++) {
+    if (currentTime >= lyrics[lineIndex].time) {
+      lastReachedLineIndex = lineIndex;
+    } else {
+      break;
+    }
+  }
+  return lastReachedLineIndex;
+}
+
+/**
+ * Determines the visual tier based on how far the line is from the active line.
+ * Negative relativeIndex = above active, Positive = below active.
+ */
+function getDepthOfFieldTier(relativeIndex) {
+  if (relativeIndex === 0) return 'active';
+
+  const distance = Math.abs(relativeIndex);
+  const isAbove = relativeIndex < 0;
+
+  // The user wants exactly 2 lines visible ABOVE, and 6 lines visible BELOW
+  if (isAbove && distance > 2) return 'hidden';
+  if (!isAbove && distance > 6) return 'hidden';
+
+  if (distance === 1) return 'near';
+  if (distance === 2) return 'mid';
+
+  // Distances 3, 4, 5, and 6 below will use the 'far' tier
+  return 'far';
+}
+
+function isInstrumentalLine(lineText) {
+  return lineText === '•••' || lineText === '...' || lineText === '[Instrumental]';
+}
+
+function calculateScrollPosition(viewportHeight, lineTopOffset, lineHeight) {
+  return Math.max(
+    0,
+    lineTopOffset - viewportHeight * ACTIVE_LINE_FOCAL_RATIO + lineHeight * 0.5
+  );
+}
+
+function calculateWordSweepState(projectedAudioTime, wordTiming) {
+  if (projectedAudioTime >= wordTiming.end) {
+    return { sweepPercent: WORD_SWEEP_MAX_PERCENT.toFixed(1), isWordBeingSung: false };
+  }
+
+  if (projectedAudioTime <= wordTiming.start) {
+    return { sweepPercent: '0.0', isWordBeingSung: false };
+  }
+
+  const wordProgress =
+    (projectedAudioTime - wordTiming.start) /
+    Math.max(WORD_MIN_DURATION_SEC, wordTiming.end - wordTiming.start);
+
+  return {
+    sweepPercent: (Math.min(1, Math.max(0, wordProgress)) * WORD_SWEEP_MAX_PERCENT).toFixed(1),
+    isWordBeingSung: true,
+  };
+}
+
+function resolveSeekedLineIndex(lyrics, currentLineIndex, projectedTime) {
+  let nextLineIndex = currentLineIndex;
+
+  if (currentLineIndex + 1 < lyrics.length && projectedTime >= lyrics[currentLineIndex + 1].time) {
+    while (nextLineIndex + 1 < lyrics.length && projectedTime >= lyrics[nextLineIndex + 1].time) {
+      nextLineIndex++;
+    }
+  } else if (currentLineIndex >= 0 && projectedTime < lyrics[currentLineIndex]?.time) {
+    while (nextLineIndex >= 0 && projectedTime < lyrics[nextLineIndex]?.time) {
+      nextLineIndex--;
+    }
+  }
+
+  return nextLineIndex;
+}
+
 function buildLineWords(line, nextLine) {
   if (!line || !line.text) return [];
+
   if (Array.isArray(line.words) && line.words.length > 0) {
-    return line.words.map((w, idx) => {
-      const start = Number(w.start ?? w.time ?? line.time);
-      const nextWord = line.words[idx + 1];
-      const fallbackEnd = nextWord ? Number(nextWord.start ?? nextWord.time) : start + 0.45;
-      const end = Math.max(start + 0.08, Number(w.end ?? fallbackEnd));
-      return { text: w.text ?? w.word ?? '', start, end };
+    return line.words.map((wordEntry, wordIndex) => {
+      const wordStartTime = Number(wordEntry.start ?? wordEntry.time ?? line.time);
+      const nextWord = line.words[wordIndex + 1];
+      const nextWordStartTime = nextWord
+        ? Number(nextWord.start ?? nextWord.time)
+        : wordStartTime + WORD_FALLBACK_DURATION_SEC;
+
+      const wordEndTime = Math.max(
+        wordStartTime + WORD_MIN_DURATION_SEC,
+        Number(wordEntry.end ?? nextWordStartTime),
+      );
+
+      return {
+        text: wordEntry.text ?? wordEntry.word ?? '',
+        start: wordStartTime,
+        end: wordEndTime,
+      };
     });
   }
 
   const tokens = line.text.trim().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return [];
 
-  const lineStart = Number(line.time) || 0;
-  const rawDuration = nextLine ? Number(nextLine.time) - lineStart : 4.2;
-  const lineDuration = Math.max(0.6, rawDuration);
-  const singDuration = lineDuration - Math.min(0.32, lineDuration * 0.08);
+  const lineStartTime = Number(line.time) || 0;
+  const nextLineTimeGap = nextLine ? Number(nextLine.time) - lineStartTime : LINE_FALLBACK_DURATION_SEC;
+  const lineDuration = Math.max(LINE_MIN_DURATION_SEC, nextLineTimeGap);
+  const singingDuration = lineDuration - Math.min(SING_TRIM_MAX_SEC, lineDuration * SING_TRIM_RATIO);
 
-  const weights = tokens.map((t) => t.length + 1.5);
-  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  const tokenWeights = tokens.map((token) => token.length + TOKEN_LENGTH_WEIGHT_BONUS);
+  const totalTokenWeight = tokenWeights.reduce((sum, weight) => sum + weight, 0);
 
-  let cursor = lineStart;
-  return tokens.map((token, idx) => {
-    const dur = (weights[idx] / totalWeight) * singDuration;
-    const start = cursor;
-    const end = start + Math.max(0.08, dur);
-    cursor = end;
-    return { text: token, start, end };
+  let playheadTime = lineStartTime;
+  return tokens.map((token, tokenIndex) => {
+    const wordDuration = (tokenWeights[tokenIndex] / totalTokenWeight) * singingDuration;
+    const wordStartTime = playheadTime;
+    const wordEndTime = wordStartTime + Math.max(WORD_MIN_DURATION_SEC, wordDuration);
+    playheadTime = wordEndTime;
+    return { text: token, start: wordStartTime, end: wordEndTime };
   });
 }
 
-/**
- * LyricsPanel — Apple Music Ultra-Smooth Time-Synced Karaoke Lyrics
- * 
- * Performance & Animation Architecture (Inspired by BitChord & Apple Music):
- * 1. ZERO React re-renders per frame: The liquid text gradient wipe is steered directly
- *    onto the active DOM element's CSS custom property (--sweep-pct) via requestAnimationFrame.
- * 2. GSAP kinetic scrolling: Auto-centering uses GSAP's power3.out physics curve, eliminating
- *    browser-default scroll jank and interruptions.
- * 3. Optical Depth-of-Field: Multi-tier Gaussian blur, scale, and opacity falloff.
- * 4. Touch inertia & auto-snap resume timer with a floating "Sync to Current" pill.
- * 5. Interactive tap-to-seek feedback.
- */
+
+// -----------------------------------------------------------------------------
+// Component
+// -----------------------------------------------------------------------------
+
 export default function LyricsPanel({
   lyrics = [],
   currentTime = 0,
@@ -55,36 +180,30 @@ export default function LyricsPanel({
   songTitle = '',
   songArtist = '',
 }) {
-  const containerRef = useRef(null);
-  const lineRefs = useRef({});
-  const activeWordRefs = useRef([]);
-  const activeWordsRef = useRef([]);
+  const containerRef         = useRef(null);
+  const lineRefs             = useRef({});
+  const activeWordRefs       = useRef([]);
+  const activeWordsRef       = useRef([]);
   const isUserInteractingRef = useRef(false);
   const userScrollTimeoutRef = useRef(null);
+
   const [isUserScrolledAway, setIsUserScrolledAway] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState(null);
 
-  // Compute active lyric line index (only changes once every few seconds, not 60x/sec)
-  const [activeIndex, setActiveIndex] = useState(() => {
-    let idx = -1;
-    for (let i = 0; i < lyrics.length; i++) {
-      if (currentTime >= lyrics[i].time) idx = i;
-      else break;
-    }
-    return idx;
-  });
+  const [activeIndex, setActiveIndex] = useState(() => findActiveLineIndex(lyrics, currentTime));
 
-  const lastAudioRef = useRef(null);
-  const lyricsRef = useRef(lyrics);
+  const lastAudioRef   = useRef(null);
+  const lyricsRef      = useRef(lyrics);
   const activeIndexRef = useRef(activeIndex);
 
-  const [prevSong, setPrevSong] = useState(`${songTitle}-${songArtist}`);
-  if (prevSong !== `${songTitle}-${songArtist}`) {
-    setPrevSong(`${songTitle}-${songArtist}`);
+  const [previousSongKey, setPreviousSongKey] = useState(`${songTitle}-${songArtist}`);
+  const currentSongKey = `${songTitle}-${songArtist}`;
+
+  if (previousSongKey !== currentSongKey) {
+    setPreviousSongKey(currentSongKey);
     setIsUserScrolledAway(false);
   }
 
-  // Reset interaction & scroll state whenever song changes
   useEffect(() => {
     isUserInteractingRef.current = false;
     if (userScrollTimeoutRef.current) {
@@ -97,7 +216,6 @@ export default function LyricsPanel({
     }
   }, [songTitle, songArtist]);
 
-  // Synchronize refs in effect
   useEffect(() => {
     lyricsRef.current = lyrics;
     activeIndexRef.current = activeIndex;
@@ -113,90 +231,58 @@ export default function LyricsPanel({
     activeWordRefs.current = activeWordRefs.current.slice(0, activeLineWords.length);
   }, [activeLineWords]);
 
-  // Track parent audio time updates
   useEffect(() => {
     lastAudioRef.current = { audioTime: currentTime, timestamp: performance.now() };
 
-    // Update active index if needed
-    let idx = -1;
-    for (let i = 0; i < lyrics.length; i++) {
-      if (currentTime >= lyrics[i].time) idx = i;
-      else break;
-    }
-    if (idx !== activeIndexRef.current) {
-      activeIndexRef.current = idx;
-      setActiveIndex(idx);
+    const newActiveIndex = findActiveLineIndex(lyrics, currentTime);
+
+    if (newActiveIndex !== activeIndexRef.current) {
+      activeIndexRef.current = newActiveIndex;
+      setActiveIndex(newActiveIndex);
     }
   }, [currentTime, lyrics]);
 
-  // Steered high-frequency animation clock — writes straight onto DOM without React state per frame
   useEffect(() => {
-    const applyWordProgress = (effectiveAudioTime) => {
-      const words = activeWordsRef.current;
-      for (let i = 0; i < words.length; i++) {
-        const span = activeWordRefs.current[i];
-        if (!span) continue;
-        const w = words[i];
-        let pct;
-        let isWordActive = false;
+    const applyWordSweep = (projectedAudioTime) => {
+      const wordTimings = activeWordsRef.current;
 
-        if (effectiveAudioTime >= w.end) {
-          pct = '114.0';
-        } else if (effectiveAudioTime <= w.start) {
-          pct = '0.0';
-        } else {
-          isWordActive = true;
-          const progress = (effectiveAudioTime - w.start) / Math.max(0.08, w.end - w.start);
-          pct = (Math.min(1, Math.max(0, progress)) * 114).toFixed(1);
-        }
+      for (let wordIndex = 0; wordIndex < wordTimings.length; wordIndex++) {
+        const wordElement = activeWordRefs.current[wordIndex];
+        if (!wordElement) continue;
 
-        span.style.setProperty('--word-pct', `${pct}%`);
-        span.style.transform = isWordActive ? 'translateY(-1.5px)' : 'translateY(0px)';
+        const wordTiming = wordTimings[wordIndex];
+        const { sweepPercent } = calculateWordSweepState(projectedAudioTime, wordTiming);
+
+        wordElement.style.setProperty('--word-pct', `${sweepPercent}%`);
+        wordElement.style.transform = 'translateY(0px)';
       }
     };
 
     if (!isPlaying) {
-      if (lastAudioRef.current) {
-        applyWordProgress(lastAudioRef.current.audioTime);
-      }
+      if (lastAudioRef.current) applyWordSweep(lastAudioRef.current.audioTime);
       return;
     }
 
     let rafId;
     const tick = () => {
       if (!lastAudioRef.current) return;
-      const now = performance.now();
-      const dt = (now - lastAudioRef.current.timestamp) / 1000;
-      // Cap dt to avoid runaway drift if tab was throttled
-      const effectiveAudioTime = lastAudioRef.current.audioTime + Math.min(dt, 0.4);
 
-      const currentLyrics = lyricsRef.current;
-      const currIdx = activeIndexRef.current;
+      const frameTimestamp = performance.now();
+      const elapsedSinceLastFrame = (frameTimestamp - lastAudioRef.current.timestamp) / 1000;
+      const projectedAudioTime = lastAudioRef.current.audioTime + Math.min(elapsedSinceLastFrame, MAX_FRAME_DELTA_SEC);
 
-      // Check if we advanced to the next lyric line or rewound
-      if (currIdx + 1 < currentLyrics.length && effectiveAudioTime >= currentLyrics[currIdx + 1].time) {
-        let newIdx = currIdx;
-        while (newIdx + 1 < currentLyrics.length && effectiveAudioTime >= currentLyrics[newIdx + 1].time) {
-          newIdx++;
-        }
-        if (newIdx !== currIdx) {
-          activeIndexRef.current = newIdx;
-          setActiveIndex(newIdx);
-        }
-      } else if (currIdx >= 0 && effectiveAudioTime < currentLyrics[currIdx]?.time) {
-        let newIdx = currIdx;
-        while (newIdx >= 0 && effectiveAudioTime < currentLyrics[newIdx]?.time) {
-          newIdx--;
-        }
-        if (newIdx !== currIdx) {
-          activeIndexRef.current = newIdx;
-          setActiveIndex(newIdx);
-        }
+      const currentLyricsList = lyricsRef.current;
+      const currentLineIndex = activeIndexRef.current;
+
+      const nextLineIndex = resolveSeekedLineIndex(currentLyricsList, currentLineIndex, projectedAudioTime);
+
+      if (nextLineIndex !== currentLineIndex) {
+        activeIndexRef.current = nextLineIndex;
+        setActiveIndex(nextLineIndex);
       }
 
-      // Update per-word liquid sweep directly on each word's DOM node (60fps/120fps)
-      if (activeIndexRef.current >= 0 && activeIndexRef.current < currentLyrics.length) {
-        applyWordProgress(effectiveAudioTime);
+      if (activeIndexRef.current >= 0 && activeIndexRef.current < currentLyricsList.length) {
+        applyWordSweep(projectedAudioTime);
       }
 
       rafId = requestAnimationFrame(tick);
@@ -206,16 +292,17 @@ export default function LyricsPanel({
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, activeLineWords]);
 
-  // Velvet kinetic auto-centering using GSAP power3.out easing
   const scrollToActive = useCallback((instant = false) => {
-    if (!containerRef.current) return;
+    const container = containerRef.current;
+    if (!container) return;
+
     if (activeIndex < 0) {
       if (instant) {
-        containerRef.current.scrollTop = 0;
+        container.scrollTop = 0;
       } else {
-        gsap.to(containerRef.current, {
+        gsap.to(container, {
           scrollTop: 0,
-          duration: 0.6,
+          duration: INSTANT_RESET_ANIMATION_SEC,
           ease: 'power3.out',
           overwrite: 'auto',
         });
@@ -223,37 +310,31 @@ export default function LyricsPanel({
       return;
     }
 
-    const activeEl = lineRefs.current[activeIndex];
-    if (!activeEl) return;
+    const activeLineElement = lineRefs.current[activeIndex];
+    if (!activeLineElement) return;
 
-    const container = containerRef.current;
-    const containerH = container.clientHeight;
-    const elTop = activeEl.offsetTop;
-    const elH = activeEl.clientHeight;
+    const viewportHeight = container.clientHeight;
+    const lineTopOffset = activeLineElement.offsetTop;
+    const lineHeight = activeLineElement.clientHeight;
 
-    // Golden ratio focal point: position active line ~36% down from the top
-    const targetScrollTop = elTop - (containerH * 0.36) + (elH * 0.5);
+    const targetScrollPosition = calculateScrollPosition(viewportHeight, lineTopOffset, lineHeight);
 
     if (instant) {
-      container.scrollTop = Math.max(0, targetScrollTop);
+      container.scrollTop = targetScrollPosition;
     } else {
       gsap.to(container, {
-        scrollTop: Math.max(0, targetScrollTop),
-        duration: 0.82,
+        scrollTop: targetScrollPosition,
+        duration: SCROLL_ANIMATION_SEC,
         ease: 'power3.out',
         overwrite: 'auto',
       });
     }
   }, [activeIndex]);
 
-  // Smooth scroll whenever active line transitions, unless user is actively touching
   useEffect(() => {
-    if (!isUserInteractingRef.current) {
-      scrollToActive(false);
-    }
+    if (!isUserInteractingRef.current) scrollToActive(false);
   }, [activeIndex, scrollToActive]);
 
-  // Touch and wheel handling with smooth 3.5s auto-recenter
   const handleUserInteraction = () => {
     isUserInteractingRef.current = true;
     setIsUserScrolledAway(true);
@@ -263,7 +344,7 @@ export default function LyricsPanel({
       isUserInteractingRef.current = false;
       setIsUserScrolledAway(false);
       scrollToActive(false);
-    }, 3500);
+    }, AUTO_RESYNC_DELAY_MS);
   };
 
   const handleSyncToCurrent = () => {
@@ -287,7 +368,6 @@ export default function LyricsPanel({
 
   return (
     <div className="relative flex-1 w-full h-full min-h-0 overflow-hidden">
-      {/* Floating "Sync to Current" Pill when user has scrolled away */}
       <div
         className={`absolute top-4 left-1/2 -translate-x-1/2 z-30 transition-all duration-300 pointer-events-none ${
           isUserScrolledAway ? 'opacity-100 translate-y-0 pointer-events-auto' : 'opacity-0 -translate-y-2'
@@ -303,7 +383,6 @@ export default function LyricsPanel({
         </button>
       </div>
 
-      {/* Main Lyrics Scrollport with Apple Music Edge Gradient Fade */}
       <div
         ref={containerRef}
         onWheel={handleUserInteraction}
@@ -312,112 +391,96 @@ export default function LyricsPanel({
         className="w-full h-full overflow-y-auto px-4 sm:px-8 md:px-12 scrollbar-none select-none [mask-image:linear-gradient(to_bottom,transparent_0%,black_14%,black_86%,transparent_100%)]"
         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
       >
-        {/* Generous top & bottom padding so first and last lines reach golden reading center */}
         <div className="flex flex-col space-y-6 sm:space-y-8 pt-[26vh] pb-[40vh]">
-          {lyrics.map((line, idx) => {
-            const isActive = idx === activeIndex;
-            const isPassed = idx < activeIndex;
-            const distance = Math.abs(idx - activeIndex);
-            const isInstrumental = line.text === '•••' || line.text === '...' || line.text === '[Instrumental]';
+          {lyrics.map((line, lineIndex) => {
+            const isActiveLine = lineIndex === activeIndex;
+            const isPastLine = lineIndex < activeIndex;
+            const isHovered = hoveredIdx === lineIndex;
 
-            // Depth of field optics: optical blur, scaling, and opacity falloff
-            let lineBlur;
-            let lineScale;
-            let lineOpacity;
+            // Calculate the signed distance (-2, -1, 0, 1, 2, 3...)
+            const relativeIndex = lineIndex - activeIndex;
 
-            if (isActive) {
-              lineBlur = 'blur(0px)';
-              lineScale = 'scale(1.035)';
-              lineOpacity = 1;
-            } else if (distance === 1) {
-              lineBlur = 'blur(0.5px)';
-              lineScale = 'scale(0.97)';
-              lineOpacity = 0.78;
-            } else if (distance === 2) {
-              lineBlur = 'blur(1.2px)';
-              lineScale = 'scale(0.93)';
-              lineOpacity = 0.56;
-            } else {
-              lineBlur = 'blur(2px)';
-              lineScale = 'scale(0.88)';
-              lineOpacity = 0.38;
-            }
+            const isInstrumentalMarker = isInstrumentalLine(line.text);
+
+            const depthTier = getDepthOfFieldTier(relativeIndex);
+            const { blur: lineBlur, scale: lineScale, opacity: lineOpacity } = DEPTH_OF_FIELD_TIERS[depthTier];
+
+            const effectiveLineBlur = isHovered && !isActiveLine ? 'blur(0px)' : lineBlur;
+            const effectiveLineOpacity = isHovered && !isActiveLine ? 0.9 : lineOpacity;
 
             return (
               <div
-                key={`${idx}-${line.time}`}
-                ref={(el) => {
-                  if (el) lineRefs.current[idx] = el;
+                key={`${lineIndex}-${line.time}`}
+                ref={(element) => {
+                  if (element) lineRefs.current[lineIndex] = element;
                 }}
                 onClick={() => {
                   onSeek?.(line.time);
                   isUserInteractingRef.current = false;
                   setIsUserScrolledAway(false);
                 }}
-                onMouseEnter={() => setHoveredIdx(idx)}
+                onMouseEnter={() => setHoveredIdx(lineIndex)}
                 onMouseLeave={() => setHoveredIdx(null)}
                 style={{
-                  filter: hoveredIdx === idx && !isActive ? 'blur(0px)' : lineBlur,
+                  filter: effectiveLineBlur,
                   transform: `${lineScale} translateZ(0)`,
-                  opacity: hoveredIdx === idx && !isActive ? 0.9 : lineOpacity,
+                  opacity: effectiveLineOpacity,
                 }}
                 className={`group transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] cursor-pointer origin-left will-change-[transform,filter,opacity] ${
-                  isActive ? 'font-bold' : 'font-medium'
+                  isActiveLine ? 'font-bold' : 'font-medium'
                 }`}
               >
-                {isInstrumental ? (
-                  /* Apple Music Instrumental 3-dot Rhythm Wave */
+                {isInstrumentalMarker ? (
                   <div className="flex items-center space-x-2.5 py-4">
                     <span
                       className={`inline-block rounded-full w-3 h-3 bg-white transition-all duration-300 ${
-                        isActive
+                        isActiveLine
                           ? 'animate-bounce shadow-[0_0_12px_rgba(255,255,255,0.8)] opacity-100'
                           : 'opacity-30 scale-90'
                       }`}
-                      style={{ animationDuration: '1.2s' }}
+                      style={{ animationDuration: '1.5s' }}
                     />
                     <span
                       className={`inline-block rounded-full w-3 h-3 bg-white transition-all duration-300 ${
-                        isActive
-                          ? 'animate-bounce shadow-[0_0_12px_rgba(255,255,255,0.8)] opacity-100'
-                          : 'opacity-30 scale-90'
+                        isActiveLine
+                          ? 'shadow-[0_0_12px_rgba(255,255,255,0.8)] opacity-100'
+                          : 'opacity-30 scale-100'
                       }`}
                       style={{ animationDuration: '1.2s', animationDelay: '0.2s' }}
                     />
                     <span
                       className={`inline-block rounded-full w-3 h-3 bg-white transition-all duration-300 ${
-                        isActive
+                        isActiveLine
                           ? 'animate-bounce shadow-[0_0_12px_rgba(255,255,255,0.8)] opacity-100'
                           : 'opacity-30 scale-90'
                       }`}
                       style={{ animationDuration: '1.2s', animationDelay: '0.4s' }}
                     />
                   </div>
-                ) : isActive ? (
+                ) : isActiveLine ? (
                   <p className="flex flex-wrap gap-x-[0.28em] gap-y-1 text-2xl sm:text-3xl md:text-4xl lg:text-[40px] leading-snug tracking-tight select-none drop-shadow-[0_4px_28px_rgba(255,255,255,0.30)]">
-                    {activeLineWords.map((word, wIdx) => (
+                    {activeLineWords.map((wordData, wordIndex) => (
                       <span
-                        key={`${idx}-w-${wIdx}`}
-                        ref={(el) => {
-                          activeWordRefs.current[wIdx] = el;
+                        key={`${lineIndex}-word-${wordIndex}`}
+                        ref={(element) => {
+                          activeWordRefs.current[wordIndex] = element;
                         }}
                         style={{
-                          backgroundImage:
-                            'linear-gradient(to right, #FFFFFF 0%, #FFFFFF calc(var(--word-pct, 0%) - 14%), rgba(255, 255, 255, 0.36) var(--word-pct, 0%), rgba(255, 255, 255, 0.36) 100%)',
+                          backgroundImage: WORD_SWEEP_GRADIENT,
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
                         }}
                         className="inline-block transition-transform duration-150 ease-out will-change-transform"
                       >
-                        {word.text}
+                        {wordData.text}
                       </span>
                     ))}
                   </p>
                 ) : (
                   <p
                     className={`text-2xl sm:text-3xl md:text-4xl lg:text-[40px] leading-snug tracking-tight select-none transition-transform duration-200 ${
-                      isPassed ? 'text-white/45' : 'text-white/35'
-                    } ${hoveredIdx === idx ? 'translate-x-1.5' : ''}`}
+                      isPastLine ? 'text-white/45' : 'text-white/35'
+                    } ${isHovered ? 'translate-x-1' : ''}`}
                   >
                     {line.text}
                   </p>

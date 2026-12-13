@@ -205,6 +205,25 @@ export function prefetchHomeFeed(page) {
   fetchHomeFeed(pageNum);
 }
 
+export async function fetchRecommendations(limit = 36, refresh = false) {
+  try {
+    const res = await fetch(
+      `${API_BASE}/music/recommendations?limit=${encodeURIComponent(limit)}${refresh ? '&refresh=true' : ''}`,
+      { headers: getAuthHeaders() }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return {
+      recommendations: Array.isArray(data?.recommendations) ? data.recommendations : [],
+      signals: data?.signals || null,
+      isColdStart: Boolean(data?.isColdStart),
+    };
+  } catch (err) {
+    console.warn('[API] fetchRecommendations error:', err.message);
+    return { recommendations: [], signals: null, isColdStart: true };
+  }
+}
+
 export function prefetchTrack(videoId) {
   if (!videoId || prefetchedTracksSet.has(videoId)) return;
   prefetchedTracksSet.add(videoId);

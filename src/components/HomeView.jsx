@@ -1,15 +1,17 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   RiPlayFill,
   RiPauseFill,
   RiSparklingFill,
   RiHistoryLine,
   RiArrowRightSLine,
+  RiRefreshLine,
 } from '@remixicon/react';
-import { fetchHomeFeed, prefetchHomeFeed, prefetchTrack, prefetchAlbumDetails } from '../services/api';
+import { fetchHomeFeed, fetchRecommendations, prefetchTrack, prefetchAlbumDetails } from '../services/api';
 import HeroCarousel from './HeroCarousel';
 import BestNewSongs from './BestNewSongs';
 import NewThisWeek from './NewThisWeek';
+import Footer from './Footer';
 
 /**
  * HomeView — Apple Music Home & BitChord Feed:
@@ -35,15 +37,27 @@ export default function HomeView({
   const [quickPicks, setQuickPicks] = useState([]);
   const [feedSections, setFeedSections] = useState([]);
   const [loadingQuickPicks, setLoadingQuickPicks] = useState(true);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [recommendations, setRecommendations] = useState([]);
+  const [loadingRecs, setLoadingRecs] = useState(true);
+  const [isRefreshingRecs, setIsRefreshingRecs] = useState(false);
 
-  const loadMoreRef = useRef(null);
-  const isFetchingRef = useRef(false);
+  const loadRecommendations = useCallback((forceRefresh = false) => {
+    if (forceRefresh) setIsRefreshingRecs(true);
+    else setLoadingRecs(true);
+
+    return fetchRecommendations(16, forceRefresh)
+      .then((res) => {
+        if (res?.recommendations?.length > 0) {
+          setRecommendations(res.recommendations);
+        }
+      })
+      .finally(() => {
+        setLoadingRecs(false);
+        setIsRefreshingRecs(false);
+      });
+  }, []);
 
   const loadInitialHome = useCallback(() => {
-    isFetchingRef.current = true;
     setLoadingQuickPicks(true);
     return fetchHomeFeed(1)
       .then((res) => {
@@ -53,105 +67,73 @@ export default function HomeView({
         if (res?.sections?.length > 0) {
           setFeedSections(res.sections);
         }
-        setHasMore(res?.hasMore !== false);
-        setPage(1);
       })
       .finally(() => {
-        isFetchingRef.current = false;
         setLoadingQuickPicks(false);
       });
   }, []);
 
   useEffect(() => {
     loadInitialHome();
-  }, [loadInitialHome]);
+    loadRecommendations(false);
+  }, [loadInitialHome, loadRecommendations]);
 
-  const loadNextPage = useCallback(() => {
-    if (isFetchingRef.current || !hasMore) return;
-    isFetchingRef.current = true;
-    setIsLoadingMore(true);
-    const nextPage = page + 1;
-
-    fetchHomeFeed(nextPage)
-      .then((res) => {
-        if (res?.sections?.length > 0) {
-          setFeedSections((prev) => {
-            const seen = new Set(prev.map((s) => s.id));
-            const uniqueNew = res.sections.filter((s) => !seen.has(s.id));
-            return [...prev, ...uniqueNew];
-          });
-        }
-        setPage(nextPage);
-        setHasMore(res?.hasMore !== false);
-      })
-      .finally(() => {
-        isFetchingRef.current = false;
-        setIsLoadingMore(false);
-      });
-  }, [page, hasMore]);
-
-  // Idle prefetch of the next homepage batch so scrolling is instantaneous
-  useEffect(() => {
-    if (loadingQuickPicks || !hasMore) return;
-    const nextPage = page + 1;
-    let cancelIdle = () => {};
-
-    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-      const id = window.requestIdleCallback(() => prefetchHomeFeed(nextPage), { timeout: 1500 });
-      cancelIdle = () => window.cancelIdleCallback(id);
-    } else {
-      const timer = setTimeout(() => prefetchHomeFeed(nextPage), 300);
-      cancelIdle = () => clearTimeout(timer);
+  // Blend top TF.js personalized recommendations into Quick Picks (first 6 slots + live picks)
+  const blendedQuickPicks = useMemo(() => {
+    const merged = [];
+    const seen = new Set();
+    for (const item of [...recommendations.slice(0, 6), ...quickPicks]) {
+      const key = item?.videoId || item?.id;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+      if (merged.length >= 32) break;
     }
+    return merged;
+  }, [recommendations, quickPicks]);
 
-    return cancelIdle;
-  }, [page, hasMore, loadingQuickPicks]);
-
-  useEffect(() => {
-    const sentinel = loadMoreRef.current;
-    if (!sentinel) return;
-
-    const scrollRoot = sentinel.closest('[data-scroll-container]') || null;
-
-    const triggerIfNeeded = () => {
-      if (!loadingQuickPicks && !isFetchingRef.current && hasMore) {
-        loadNextPage();
-      }
-    };
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          triggerIfNeeded();
-        }
-      },
-      { root: scrollRoot, rootMargin: '500px' }
-    );
-
-    observer.observe(sentinel);
-
-    const handleScroll = () => {
-      if (!scrollRoot) return;
-      const distanceFromBottom =
-        scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight;
-      if (distanceFromBottom < 600) {
-        triggerIfNeeded();
-      }
-    };
-
-    if (scrollRoot) {
-      scrollRoot.addEventListener('scroll', handleScroll, { passive: true });
+  // Blend personalized recommendations into Best New Songs (4 columns x 4 rows)
+  const blendedSongColumns = useMemo(() => {
+    const baseSongs = songColumns.flat();
+    const recSlice = recommendations.length > 6 ? recommendations.slice(6, 12) : recommendations.slice(0, 6);
+    const merged = [];
+    const seen = new Set();
+    for (const item of [...recSlice, ...baseSongs]) {
+      const key = item?.videoId || item?.id;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+      if (merged.length >= 16) break;
     }
+    const cols = [[], [], [], []];
+    merged.forEach((song, idx) => {
+      cols[Math.floor(idx / 4) % 4].push(song);
+    });
+    return cols;
+  }, [recommendations, songColumns]);
 
-    return () => {
-      observer.disconnect();
-      if (scrollRoot) {
-        scrollRoot.removeEventListener('scroll', handleScroll);
-      }
-    };
-  }, [loadNextPage, loadingQuickPicks, hasMore]);
+  // Blend top TF.js recommendations into the Hero Carousel
+  const blendedHeroItems = useMemo(() => {
+    const recHeroes = recommendations.slice(0, 5).map((item) => ({
+      ...item,
+      id: item.videoId || item.id,
+      category: 'FOR YOU',
+      subtitle: item.artist,
+      caption: item.reason || item.artist,
+      bgImage: item.cover,
+    }));
+    const merged = [];
+    const seen = new Set();
+    for (const item of [...recHeroes, ...heroItems]) {
+      const key = item?.videoId || item?.id;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+    return merged;
+  }, [recommendations, heroItems]);
 
-  return (
+  return ( <>
     <div className="space-y-12 mx-auto px-6 sm:px-10 lg:px-12 2xl:px-16 py-6 w-full max-w-[2200px] select-none anim-fade-in">
       {/* Page Title */}
       <div>
@@ -163,10 +145,10 @@ export default function HomeView({
         </p>
       </div>
 
-      {/* 1. Hero Featured Carousel (Live API Driven, Skeleton while loading) */}
+      {/* 1. Hero Featured Carousel (Live API Driven + TF.js Recommendations) */}
       <section className="space-y-3">
         <HeroCarousel
-          items={heroItems}
+          items={blendedHeroItems}
           onPlayTrack={onPlaySong}
           isLoading={isExploreLoading}
         />
@@ -199,7 +181,7 @@ export default function HomeView({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {quickPicks.slice(0, 16).map((song) => {
+            {blendedQuickPicks.map((song) => {
               const isCurrent =
                 currentTrack?.id === song.id || currentTrack?.videoId === song.videoId;
               const isTrackPlaying = isCurrent && isPlaying;
@@ -270,10 +252,10 @@ export default function HomeView({
       )}
 
       {/* 3. Best New Songs (Live 4-Columns Grid with Skeleton Loading) */}
-      {(isExploreLoading || songColumns.some((c) => c.length > 0)) && (
+      {(isExploreLoading || blendedSongColumns.some((c) => c.length > 0)) && (
         <section className="space-y-4">
           <BestNewSongs
-            songColumns={songColumns}
+            songColumns={blendedSongColumns}
             currentTrack={currentTrack}
             isPlaying={isPlaying}
             onPlaySong={onPlaySong}
@@ -344,7 +326,7 @@ export default function HomeView({
         </section>
       )}
 
-      {/* 6. Never-Ending Paginated Discovery Sections (Live from Backend) */}
+      {/* 6. Discovery Sections (Initial Feed) */}
       {feedSections.map((section) => (
         <section key={section.id} className="space-y-4 anim-fade-in">
           <div className="flex items-center space-x-1.5">
@@ -420,33 +402,115 @@ export default function HomeView({
         </section>
       ))}
 
-      {/* Infinite Scroll Skeleton Loader */}
-      {isLoadingMore && (
-        <section className="space-y-4" aria-busy="true" aria-label="Loading more music sections">
-          <span className="sr-only">Loading more music sections...</span>
-          <div className="h-6 w-48 rounded skeleton-shimmer" aria-hidden="true" />
-          <div className="gap-4 sm:gap-5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-12 xl:grid-cols-8" aria-hidden="true">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-              <div key={i} className="space-y-2">
-                <div className="w-full aspect-square rounded-xl border border-[#28282A] skeleton-shimmer" />
-                <div className="space-y-1.5">
-                  <div className="h-3.5 w-4/5 rounded skeleton-shimmer" />
-                  <div className="h-2.5 w-1/2 rounded skeleton-shimmer" />
-                </div>
-              </div>
-            ))}
+      {/* 7. Personalized Recommendations (TF.js: History, Likes, Artists & Playlists) */}
+      {(loadingRecs || recommendations.length > 0) && (
+        <section className="space-y-4 anim-fade-in" aria-busy={loadingRecs}>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-2">
+              <RiSparklingFill className="w-5 h-5 text-[#FA2D48]" />
+              <h2 className="font-display font-bold text-white text-xl sm:text-2xl tracking-tight">
+                Recommended For You
+              </h2>
+            </div>
+
+            <button
+              onClick={() => loadRecommendations(true)}
+              disabled={isRefreshingRecs || loadingRecs}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white/80 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+              title="Refresh recommendations"
+            >
+              <RiRefreshLine className={`w-3.5 h-3.5 ${isRefreshingRecs ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
           </div>
+
+          {loadingRecs ? (
+            <div className="gap-4 sm:gap-5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8 xl:grid-cols-8" aria-hidden="true">
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+                <div key={i} className="space-y-2">
+                  <div className="w-full aspect-square rounded-xl border border-[#28282A] skeleton-shimmer" />
+                  <div className="space-y-1.5">
+                    <div className="h-3.5 w-4/5 rounded skeleton-shimmer" />
+                    <div className="h-2.5 w-1/2 rounded skeleton-shimmer" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="gap-4 sm:gap-5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8 xl:grid-cols-8">
+              {recommendations.map((item, idx) => {
+                const isCurrent =
+                  item.videoId && (currentTrack?.id === item.id || currentTrack?.videoId === item.videoId);
+                const isTrackPlaying = isCurrent && isPlaying;
+
+                return (
+                  <div
+                    key={`rec-${item.videoId || item.id || idx}`}
+                    onClick={() => onPlaySong(item)}
+                    onMouseEnter={() => item.videoId && prefetchTrack(item.videoId)}
+                    onFocus={() => item.videoId && prefetchTrack(item.videoId)}
+                    className="group space-y-2 cursor-pointer"
+                  >
+                    <div className="relative bg-[#1E1E22] shadow-md group-hover:shadow-xl border border-[#28282A] rounded-xl w-full aspect-square overflow-hidden transition-all">
+                      <img
+                        src={item.cover}
+                        alt={item.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        loading="lazy"
+                        onError={(e) => {
+                          if (item.videoId) {
+                            e.currentTarget.src = `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`;
+                          }
+                        }}
+                      />
+                      <div
+                        className={`right-2.5 bottom-2.5 absolute flex justify-center items-center bg-[#FA2D48] shadow-lg rounded-full w-10 h-10 text-white transition-all duration-200 ${
+                          isTrackPlaying
+                            ? 'opacity-100 translate-y-0'
+                            : 'opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0'
+                        }`}
+                      >
+                        {isTrackPlaying ? (
+                          <RiPauseFill className="w-5 h-5 text-white" />
+                        ) : (
+                          <RiPlayFill className="w-5 h-5 ml-0.5 text-white" />
+                        )}
+                      </div>
+                    </div>
+                    <div className="space-y-0.5 min-w-0">
+                      <h3
+                        className={`font-semibold text-xs sm:text-sm truncate transition-colors ${
+                          isCurrent ? 'text-[#FA2D48]' : 'text-white group-hover:text-[#FA2D48]'
+                        }`}
+                      >
+                        {item.title}
+                      </h3>
+                      <p className="text-[#8E8E93] text-[11px] truncate">
+                        {item.artist}
+                      </p>
+                      {item.reason && (
+                        <p className="text-white/35 text-[10px] truncate">
+                          {item.reason}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
       {/* Fallback Retry Banner if Backend Unreachable */}
-      {!isExploreLoading && !loadingQuickPicks && heroItems.length === 0 && quickPicks.length === 0 && feedSections.length === 0 && (
+      {!isExploreLoading && !loadingQuickPicks && heroItems.length === 0 && quickPicks.length === 0 && feedSections.length === 0 && recommendations.length === 0 && (
         <div className="flex flex-col items-center justify-center py-12 px-4 rounded-2xl bg-white/[0.03] border border-white/10 text-center space-y-3">
           <p className="text-sm text-white/70">Unable to reach the music feed right now.</p>
           <button
             onClick={() => {
               onRetryExplore?.();
               loadInitialHome();
+              loadRecommendations(true);
             }}
             className="px-5 py-2 rounded-full bg-[#FA2D48] hover:bg-[#E0263E] text-white text-xs font-semibold transition-colors cursor-pointer"
           >
@@ -455,8 +519,10 @@ export default function HomeView({
         </div>
       )}
 
-      {/* IntersectionObserver Sentinel for Never-Ending Homepage */}
-      {hasMore && <div ref={loadMoreRef} className="h-10 w-full" aria-hidden="true" />}
-    </div>
+
+      </div>
+        <Footer/>
+
+        </>
   );
 }

@@ -1495,6 +1495,7 @@ export default function App() {
       {/* Real HTML5 Audio Element with direct live streaming (no local files stored) */}
       <audio
         ref={audioRef}
+        crossOrigin="anonymous"
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
         onPlay={() => {
