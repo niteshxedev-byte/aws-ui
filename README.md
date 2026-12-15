@@ -34,7 +34,7 @@ This project is an independent, community-driven third-party audio player and re
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Web Frontend** | React, Tailwind CSS, Framer Motion, ColorThief / Vibrant.js |
+| **Web Frontend** | React, Tailwind CSS, gsap ,
 | **Mobile App** | React Native, Expo / Native Audio Modules, Reanimated |
 | **Sync & Bridge Server** | Node.js, WebSockets (Socket.io / `ws`), JWT Authentication |
 | **Audio & Lyrics Engine** | HTML5 `<audio>` / Native Track Player, `requestAnimationFrame` `.lrc` Sync Engine |
