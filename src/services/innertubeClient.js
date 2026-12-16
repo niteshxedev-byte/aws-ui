@@ -5,12 +5,90 @@
 
 const DEFAULT_INNERTUBE_BASE = 'https://music.youtube.com/youtubei/v1';
 
-export function getInnerTubeBaseUrl() {
-  const envVal =
+const REGION_STORAGE_KEY = 'bitchord_region_gl';
+
+const TIMEZONE_TO_GL = {
+  'Asia/Kolkata': 'IN',
+  'Asia/Calcutta': 'IN',
+  'Europe/London': 'GB',
+  'Europe/Paris': 'FR',
+  'Europe/Berlin': 'DE',
+  'Asia/Tokyo': 'JP',
+  'Asia/Seoul': 'KR',
+  'Australia/Sydney': 'AU',
+  'America/Toronto': 'CA',
+  'America/Sao_Paulo': 'BR',
+};
+
+export function setInnerTubeRegion(gl) {
+  const normalized = String(gl || '').trim().toUpperCase();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (/^[A-Z]{2}$/.test(normalized)) {
+        localStorage.setItem(REGION_STORAGE_KEY, normalized);
+      } else {
+        localStorage.removeItem(REGION_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getInnerTubeRegion() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem(REGION_STORAGE_KEY);
+      if (saved && /^[A-Z]{2}$/.test(saved)) return saved;
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && TIMEZONE_TO_GL[tz]) {
+      return TIMEZONE_TO_GL[tz];
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    if (typeof navigator !== 'undefined' && navigator.language) {
+      const parts = navigator.language.split('-');
+      if (parts.length >= 2 && /^[A-Za-z]{2}$/.test(parts[1])) {
+        return parts[1].toUpperCase();
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return 'US';
+}
+
+export function getInnerTubeBaseUrls() {
+  const env =
     typeof import.meta !== 'undefined' && import.meta.env
-      ? import.meta.env.VITE_INNERTUBE_BASE_URL
+      ? import.meta.env
       : undefined;
-  return (envVal || DEFAULT_INNERTUBE_BASE).replace(/\/+$/, '');
+  const primary = env?.VITE_INNERTUBE_BASE_URL || '';
+  const extra = env?.VITE_INNERTUBE_FALLBACK_URLS || '';
+  const combined = [primary, extra]
+    .join(',')
+    .split(',')
+    .map((u) => u.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  if (combined.length > 0) {
+    return Array.from(new Set(combined));
+  }
+  return [env?.DEV ? '/youtubei/v1' : DEFAULT_INNERTUBE_BASE];
+}
+
+export function getInnerTubeBaseUrl() {
+  return getInnerTubeBaseUrls()[0];
 }
 
 export function getInnerTubeApiKey() {
@@ -142,7 +220,33 @@ export function parseInnerTubeSearchResponse(json) {
   const songs = [];
   const artists = [];
   const albums = [];
+  const seenSongs = new Set();
+  const seenArtists = new Set();
+  const seenAlbums = new Set();
   let top = null;
+
+  const pushParsed = (parsed) => {
+    if (!parsed) return;
+    if (parsed.kind === 'song') {
+      const key = parsed.value.videoId || parsed.value.id;
+      if (key && !seenSongs.has(key)) {
+        seenSongs.add(key);
+        songs.push(parsed.value);
+      }
+    } else if (parsed.kind === 'artist') {
+      const key = parsed.value.id;
+      if (key && !seenArtists.has(key)) {
+        seenArtists.add(key);
+        artists.push(parsed.value);
+      }
+    } else if (parsed.kind === 'album') {
+      const key = parsed.value.id;
+      if (key && !seenAlbums.has(key)) {
+        seenAlbums.add(key);
+        albums.push(parsed.value);
+      }
+    }
+  };
 
   const tabs =
     json?.contents?.tabbedSearchResultsRenderer?.tabs || [];
@@ -160,51 +264,190 @@ export function parseInnerTubeSearchResponse(json) {
       const cover = pickThumbnail(card);
       if (vid) {
         top = { id: vid, videoId: vid, title: topTitle, artist: topSub, cover };
-        songs.push({
-          id: vid,
-          videoId: vid,
-          title: topTitle,
-          artist: topSub || 'Unknown Artist',
-          cover: cover || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
-          duration: '3:30',
-          durationSecs: 210,
+        pushParsed({
+          kind: 'song',
+          value: {
+            id: vid,
+            videoId: vid,
+            title: topTitle,
+            artist: topSub || 'Unknown Artist',
+            cover: cover || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+            duration: '3:30',
+            durationSecs: 210,
+          },
         });
       } else if (bid) {
         top = { id: bid, browseId: bid, name: topTitle, subtitle: topSub, cover };
       }
+
+      if (Array.isArray(card.contents)) {
+        for (const entry of card.contents) {
+          if (entry?.musicResponsiveListItemRenderer) {
+            pushParsed(parseResponsiveItem(entry.musicResponsiveListItemRenderer));
+          }
+        }
+      }
     }
 
     const shelf = section?.musicShelfRenderer;
-    if (!shelf || !Array.isArray(shelf.contents)) continue;
+    if (shelf && Array.isArray(shelf.contents)) {
+      for (const entry of shelf.contents) {
+        if (entry?.musicResponsiveListItemRenderer) {
+          pushParsed(parseResponsiveItem(entry.musicResponsiveListItemRenderer));
+        }
+      }
+    }
 
-    for (const entry of shelf.contents) {
-      const item = entry?.musicResponsiveListItemRenderer;
-      if (!item) continue;
-      const parsed = parseResponsiveItem(item);
-      if (!parsed) continue;
-      if (parsed.kind === 'song') songs.push(parsed.value);
-      else if (parsed.kind === 'artist') artists.push(parsed.value);
-      else if (parsed.kind === 'album') albums.push(parsed.value);
+    const itemSection = section?.itemSectionRenderer;
+    if (itemSection && Array.isArray(itemSection.contents)) {
+      for (const entry of itemSection.contents) {
+        if (entry?.musicResponsiveListItemRenderer) {
+          pushParsed(parseResponsiveItem(entry.musicResponsiveListItemRenderer));
+        } else if (entry?.musicShelfRenderer && Array.isArray(entry.musicShelfRenderer.contents)) {
+          for (const nested of entry.musicShelfRenderer.contents) {
+            if (nested?.musicResponsiveListItemRenderer) {
+              pushParsed(parseResponsiveItem(nested.musicResponsiveListItemRenderer));
+            }
+          }
+        }
+      }
     }
   }
 
   return { songs, artists, albums, top };
 }
 
-/**
- * Execute an InnerTube `/search` request directly from the browser.
- */
-export async function searchInnerTube(query, options = {}) {
-  const trimmed = String(query || '').trim();
-  if (!trimmed) {
-    return { songs: [], artists: [], albums: [], top: null, error: null, errorCode: null };
+function parseTwoRowItem(item) {
+  if (!item) return null;
+  const title = textFromRuns(item.title);
+  const subText = textFromRuns(item.subtitle);
+  const navEndpoint =
+    item.navigationEndpoint ||
+    item.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint;
+  const videoId = navEndpoint?.watchEndpoint?.videoId || null;
+  const browseId = navEndpoint?.browseEndpoint?.browseId || null;
+  const pageType =
+    navEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
+      ?.browseEndpointContextMusicConfig?.pageType || '';
+  const cover = pickThumbnail(item) || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '');
+  const subParts = subText.split('•').map((s) => s.trim()).filter(Boolean);
+
+  if (pageType.includes('ARTIST') || browseId?.startsWith('UC')) {
+    return {
+      kind: 'artist',
+      value: {
+        id: browseId || title,
+        browseId,
+        name: title,
+        subtitle: subText || 'Artist',
+        cover,
+      },
+    };
   }
 
-  const baseUrl = getInnerTubeBaseUrl();
+  if (pageType.includes('ALBUM') || browseId?.startsWith('MPREb')) {
+    return {
+      kind: 'album',
+      value: {
+        id: browseId || title,
+        browseId,
+        title,
+        artist: subParts[1] || subParts[0] || 'Various Artists',
+        year: '',
+        cover,
+      },
+    };
+  }
+
+  if (videoId) {
+    return {
+      kind: 'song',
+      value: {
+        id: videoId,
+        videoId,
+        title,
+        artist: subParts[0] || 'Unknown Artist',
+        album: '',
+        cover,
+        duration: '3:30',
+        durationSecs: 210,
+      },
+    };
+  }
+
+  return null;
+}
+
+export function parseInnerTubeBrowseResponse(json) {
+  const songs = [];
+  const artists = [];
+  const albums = [];
+  const sections = [];
+  const seenSongs = new Set();
+  const seenArtists = new Set();
+  const seenAlbums = new Set();
+
+  const tabs = json?.contents?.singleColumnBrowseResultsRenderer?.tabs || [];
+  const rawSections = tabs[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+
+  for (let idx = 0; idx < rawSections.length; idx += 1) {
+    const raw = rawSections[idx];
+    const shelf = raw?.musicCarouselShelfRenderer || raw?.musicShelfRenderer;
+    if (!shelf || !Array.isArray(shelf.contents)) continue;
+
+    const title =
+      textFromRuns(shelf.header?.musicCarouselShelfBasicHeaderRenderer?.title) ||
+      textFromRuns(shelf.title) ||
+      '';
+    const sectionItems = [];
+
+    for (const entry of shelf.contents) {
+      const parsed = entry?.musicResponsiveListItemRenderer
+        ? parseResponsiveItem(entry.musicResponsiveListItemRenderer)
+        : entry?.musicTwoRowItemRenderer
+        ? parseTwoRowItem(entry.musicTwoRowItemRenderer)
+        : null;
+      if (!parsed) continue;
+
+      sectionItems.push(parsed.value);
+      if (parsed.kind === 'song') {
+        const key = parsed.value.videoId || parsed.value.id;
+        if (key && !seenSongs.has(key)) {
+          seenSongs.add(key);
+          songs.push(parsed.value);
+        }
+      } else if (parsed.kind === 'artist') {
+        const key = parsed.value.id;
+        if (key && !seenArtists.has(key)) {
+          seenArtists.add(key);
+          artists.push(parsed.value);
+        }
+      } else if (parsed.kind === 'album') {
+        const key = parsed.value.id;
+        if (key && !seenAlbums.has(key)) {
+          seenAlbums.add(key);
+          albums.push(parsed.value);
+        }
+      }
+    }
+
+    if (sectionItems.length > 0 && title) {
+      sections.push({
+        id: `browse-${idx}-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        title,
+        items: sectionItems,
+      });
+    }
+  }
+
+  return { songs, artists, albums, sections };
+}
+
+async function postInnerTube(endpoint, payload, options = {}) {
+  const baseUrls = Array.isArray(options?.baseUrls) && options.baseUrls.length > 0
+    ? options.baseUrls
+    : getInnerTubeBaseUrls();
   const apiKey = getInnerTubeApiKey();
-  const url = apiKey
-    ? `${baseUrl}/search?key=${encodeURIComponent(apiKey)}&prettyPrint=false`
-    : `${baseUrl}/search?prettyPrint=false`;
 
   const body = {
     context: {
@@ -212,56 +455,213 @@ export async function searchInnerTube(query, options = {}) {
         clientName: 'WEB_REMIX',
         clientVersion: '1.20241120.01.00',
         hl: 'en',
-        gl: 'US',
+        gl: options?.gl || getInnerTubeRegion(),
       },
     },
-    query: trimmed,
+    ...payload,
   };
 
-  let res;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: options?.signal,
-    });
-  } catch (err) {
-    if (err?.name === 'AbortError') throw err;
-    throw new InnerTubeError(
-      'CORS_OR_NETWORK',
-      'Direct browser request to InnerTube was blocked by CORS or network policy.',
-      0,
-    );
+  let lastError = null;
+  for (const baseUrl of baseUrls) {
+    const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
+    const url = apiKey
+      ? `${cleanBase}/${endpoint}?key=${encodeURIComponent(apiKey)}&prettyPrint=false`
+      : `${cleanBase}/${endpoint}?prettyPrint=false`;
+
+    let res;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: options?.signal,
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      lastError = new InnerTubeError(
+        'CORS_OR_NETWORK',
+        'Direct browser request to InnerTube was blocked by CORS or network policy.',
+        0,
+      );
+      continue;
+    }
+
+    if (res.status === 429) {
+      lastError = new InnerTubeError(
+        'RATE_LIMITED',
+        'InnerTube rate limit reached (HTTP 429). Please wait a moment before searching again.',
+        429,
+      );
+      continue;
+    }
+
+    if (!res.ok) {
+      lastError = new InnerTubeError(
+        'INNERTUBE_ERROR',
+        `InnerTube request failed with HTTP ${res.status}`,
+        res.status,
+      );
+      continue;
+    }
+
+    const json = await res.json();
+    if (json?.error) {
+      lastError = new InnerTubeError(
+        'INNERTUBE_ERROR',
+        json.error.message || 'InnerTube returned an API error.',
+        json.error.code || 500,
+      );
+      continue;
+    }
+
+    return json;
   }
 
-  if (res.status === 429) {
-    throw new InnerTubeError(
-      'RATE_LIMITED',
-      'InnerTube rate limit reached (HTTP 429). Please wait a moment before searching again.',
-      429,
-    );
+  throw (
+    lastError ||
+    new InnerTubeError('INNERTUBE_ERROR', 'All InnerTube endpoints failed.', 0)
+  );
+}
+
+export async function browseInnerTube(browseId, options = {}) {
+  const trimmed = String(browseId || '').trim();
+  if (!trimmed) {
+    return { songs: [], artists: [], albums: [], sections: [] };
+  }
+  const json = await postInnerTube('browse', { browseId: trimmed }, options);
+  return parseInnerTubeBrowseResponse(json);
+}
+
+export function parseInnerTubeAlbumResponse(json, fallbackId = '') {
+  const twoCol = json?.contents?.twoColumnBrowseResultsRenderer;
+  const header =
+    twoCol?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicResponsiveHeaderRenderer ||
+    json?.header?.musicDetailHeaderRenderer ||
+    null;
+
+  const title = textFromRuns(header?.title) || '';
+  const artist =
+    textFromRuns(header?.straplineTextOne) ||
+    textFromRuns(header?.subtitle)?.split('•')?.[0]?.trim() ||
+    'Various Artists';
+  const subtitle = textFromRuns(header?.subtitle) || '';
+  const yearMatch = subtitle.match(/\b(19|20)\d{2}\b/);
+  const year = yearMatch ? yearMatch[0] : '';
+  const cover = pickThumbnail(header);
+
+  const shelfContents =
+    twoCol?.secondaryContents?.sectionListRenderer?.contents?.[0]?.musicShelfRenderer?.contents ||
+    json?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicShelfRenderer?.contents ||
+    [];
+
+  const tracks = [];
+  for (const entry of shelfContents) {
+    const item = entry?.musicResponsiveListItemRenderer;
+    if (!item) continue;
+    const parsed = parseResponsiveItem(item);
+    if (parsed?.kind === 'song') {
+      tracks.push({
+        ...parsed.value,
+        artist:
+          parsed.value.artist && parsed.value.artist !== 'Unknown Artist'
+            ? parsed.value.artist
+            : artist,
+        album: parsed.value.album || title,
+        cover: cover || parsed.value.cover,
+      });
+    }
   }
 
-  if (!res.ok) {
-    throw new InnerTubeError(
-      'INNERTUBE_ERROR',
-      `InnerTube returned HTTP ${res.status}.`,
-      res.status,
-    );
+  if (!title && tracks.length === 0) return null;
+
+  return {
+    id: fallbackId || title,
+    title: title || fallbackId,
+    artist,
+    year,
+    cover: cover || tracks[0]?.cover || '',
+    trackCount: tracks.length,
+    tracks,
+  };
+}
+
+export function parseInnerTubeArtistResponse(json, fallbackId = '') {
+  const header =
+    json?.header?.musicImmersiveHeaderRenderer ||
+    json?.header?.musicVisualHeaderRenderer ||
+    null;
+
+  const name = textFromRuns(header?.title) || '';
+  const heroImage = pickThumbnail(header);
+  const subscribers =
+    textFromRuns(header?.subscriptionButton?.subscribeButtonRenderer?.subscriberCountText) || null;
+  let description = textFromRuns(header?.description) || null;
+
+  const parsed = parseInnerTubeBrowseResponse(json);
+  const tabs = json?.contents?.singleColumnBrowseResultsRenderer?.tabs || [];
+  const rawSections = tabs[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+  if (!description) {
+    for (const s of rawSections) {
+      if (s?.musicDescriptionShelfRenderer) {
+        description = textFromRuns(s.musicDescriptionShelfRenderer.description) || null;
+        if (description) break;
+      }
+    }
   }
 
-  const json = await res.json();
-  if (json?.error) {
-    throw new InnerTubeError(
-      'INNERTUBE_ERROR',
-      json.error.message || 'InnerTube returned an API error.',
-      json.error.code || 500,
-    );
+  if (!name && parsed.songs.length === 0 && parsed.albums.length === 0) {
+    return null;
   }
 
+  return {
+    id: fallbackId || name,
+    name: name || fallbackId,
+    heroImage: heroImage || parsed.songs[0]?.cover || parsed.albums[0]?.cover || '',
+    subscribers,
+    topSongs: parsed.songs.map((s) => ({
+      ...s,
+      artist: s.artist && s.artist !== 'Unknown Artist' ? s.artist : name || s.artist,
+    })),
+    albums: parsed.albums,
+    description,
+  };
+}
+
+export async function browseAlbumInnerTube(albumId, options = {}) {
+  const trimmed = String(albumId || '').trim();
+  if (!trimmed) return null;
+  const json = await postInnerTube('browse', { browseId: trimmed }, options);
+  return parseInnerTubeAlbumResponse(json, trimmed);
+}
+
+export async function browseArtistInnerTube(artistId, options = {}) {
+  const trimmed = String(artistId || '').trim();
+  if (!trimmed) return null;
+  const json = await postInnerTube('browse', { browseId: trimmed }, options);
+  return parseInnerTubeArtistResponse(json, trimmed);
+}
+
+/**
+ * Execute an InnerTube `/search` request directly from the browser.
+ */
+const INNERTUBE_FILTER_PARAMS = {
+  songs: 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV',
+};
+
+export async function searchInnerTube(query, options = {}) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) {
+    return { songs: [], artists: [], albums: [], top: null, error: null, errorCode: null };
+  }
+
+  const payload = { query: trimmed };
+  if (options?.filter && INNERTUBE_FILTER_PARAMS[options.filter]) {
+    payload.params = INNERTUBE_FILTER_PARAMS[options.filter];
+  }
+
+  const json = await postInnerTube('search', payload, options);
   return {
     ...parseInnerTubeSearchResponse(json),
     error: null,

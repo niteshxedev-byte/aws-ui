@@ -34,6 +34,7 @@ import {
 } from './services/api';
 
 import Sidebar from './components/Sidebar';
+import YouTubeAudioPlayer from './components/YouTubeAudioPlayer';
 import Header from './components/Header';
 import PlayerBar from './components/PlayerBar';
 import HomeView from './components/HomeView';
@@ -1520,10 +1521,9 @@ export default function App() {
         </Suspense>
       </div>
 
-      {/* Real HTML5 Audio Element with direct live streaming (no local files stored) */}
-      <audio
+      {/* Browser-side YouTube IFrame Audio Player (no backend stream proxy) */}
+      <YouTubeAudioPlayer
         ref={audioRef}
-        crossOrigin="anonymous"
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
         onPlay={() => {
@@ -1540,7 +1540,6 @@ export default function App() {
             setIsPlaying(false);
           }
         }}
-        preload="metadata"
       />
 
       {/* Detail views are now route-driven (/artist/:id, /album/:id, /playlist/:id) */}

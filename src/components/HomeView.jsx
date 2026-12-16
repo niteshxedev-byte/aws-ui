@@ -347,8 +347,8 @@ function HomeView({
       )}
 
       {/* 6. Discovery Sections (Initial Feed) */}
-      {feedSections.map((section) => (
-        <section key={section.id} className="space-y-4 anim-fade-in">
+      {feedSections.map((section, sectionIdx) => (
+        <section key={section.id || `${section.title}-${sectionIdx}`} className="space-y-4 anim-fade-in">
           <div className="flex items-center space-x-1.5">
             <h2 className="font-display font-bold text-white text-xl sm:text-2xl tracking-tight">
               {section.title}

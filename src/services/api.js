@@ -1,9 +1,43 @@
-import { searchInnerTube } from './innertubeClient';
+import {
+  browseAlbumInnerTube,
+  browseArtistInnerTube,
+  browseInnerTube,
+  searchInnerTube,
+} from './innertubeClient.js';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
+const ENV_API_BASE =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_API_BASE_URL
+    : undefined;
+const API_BASE = (ENV_API_BASE || '/api').replace(/\/+$/, '');
+
+const ENV_MUSIC_API_BASE =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_MUSIC_API_BASE_URL
+    : undefined;
+const MUSIC_API_BASE = (
+  ENV_MUSIC_API_BASE !== undefined
+    ? ENV_MUSIC_API_BASE
+    : API_BASE.startsWith('http')
+    ? API_BASE
+    : 'https://musicserver.niteshxe.dev/api'
+).replace(/\/+$/, '');
+
+let musicServerDownUntil = 0;
+
+function isMusicServerAvailable() {
+  return Boolean(MUSIC_API_BASE) && Date.now() >= musicServerDownUntil;
+}
+
+function markMusicServerDown() {
+  if (MUSIC_API_BASE) {
+    musicServerDownUntil = Date.now() + 60_000;
+  }
+}
 
 export function getStreamUrl(videoId) {
-  return `${API_BASE}/music/stream/${encodeURIComponent(String(videoId || ''))}`;
+  const id = encodeURIComponent(String(videoId || ''));
+  return isMusicServerAvailable() ? `${MUSIC_API_BASE}/music/stream/${id}` : `yt:${id}`;
 }
 
 // ==========================================
@@ -44,17 +78,13 @@ export function clearStoredAuth() {
   }
 }
 
-export function getAuthHeaders(customUserId) {
+export function getAuthHeaders() {
   const token = getStoredToken();
-  const user = getStoredUser();
-  const userId = customUserId || user?.id || 'user-local-1';
-  const headers = {
-    'x-user-id': userId,
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  return headers;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function hasAuthToken() {
+  return Boolean(getStoredToken());
 }
 
 // ==========================================
@@ -161,18 +191,92 @@ export async function fetchCurrentUser() {
 }
 
 // ==========================================
-// Music Discovery & Catalog APIs
+// Music Discovery & Catalog APIs (Browser-side InnerTube)
 // ==========================================
-export async function fetchExplore() {
-  try {
-    const res = await fetch(`${API_BASE}/music/explore`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    return json.data;
-  } catch (err) {
-    console.warn('[API] fetchExplore fallback:', err.message);
-    return null;
+const HOME_DISCOVERY_QUERIES = [
+  'trending music hits',
+  'new pop indie music',
+  'chill electronic lo-fi',
+  'top rock hip hop',
+];
+
+function mapHeroFromInnerTube(songs = [], albums = []) {
+  const items = [];
+  for (const song of songs.slice(0, 5)) {
+    items.push({
+      id: song.videoId || song.id,
+      videoId: song.videoId || song.id,
+      title: song.title,
+      category: 'FEATURED',
+      subtitle: song.artist || 'Featured Track',
+      caption: song.artist || '',
+      bgImage: song.cover,
+      cover: song.cover,
+      artist: song.artist,
+      duration: song.duration,
+      durationSecs: song.durationSecs,
+    });
   }
+  if (items.length === 0) {
+    for (const album of albums.slice(0, 3)) {
+      items.push({
+        id: album.id,
+        title: album.title,
+        category: 'ALBUM',
+        subtitle: album.artist || 'Featured Album',
+        caption: album.year || '',
+        bgImage: album.cover,
+        cover: album.cover,
+        artist: album.artist,
+      });
+    }
+  }
+  return items;
+}
+
+let explorePromiseCache = null;
+
+export function fetchExplore() {
+  if (explorePromiseCache) return explorePromiseCache;
+  explorePromiseCache = (async () => {
+    if (isMusicServerAvailable()) {
+      try {
+        const res = await fetch(`${MUSIC_API_BASE}/music/explore`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.data && (json.data.bestNewSongs?.length || json.data.hero?.length)) {
+            return json.data;
+          }
+        } else if (res.status >= 500) {
+          markMusicServerDown();
+        }
+      } catch (err) {
+        markMusicServerDown();
+        console.warn('[MusicAPI] fetchExplore failed, falling back to InnerTube proxy:', err?.message);
+      }
+    }
+
+    try {
+      let res = await browseInnerTube('FEmusic_explore');
+      if (!res?.songs?.length && !res?.albums?.length) {
+        res = await searchInnerTube('top hits new music');
+      }
+      const bestNewSongs = Array.isArray(res?.songs) ? res.songs : [];
+      const newThisWeek = Array.isArray(res?.albums) ? res.albums : [];
+      const hero = mapHeroFromInnerTube(bestNewSongs, newThisWeek);
+      if (hero.length === 0 && bestNewSongs.length === 0 && newThisWeek.length === 0) {
+        return null;
+      }
+      return { hero, bestNewSongs, newThisWeek };
+    } catch (err) {
+      console.warn('[InnerTube] fetchExplore fallback:', err?.message);
+      return null;
+    }
+  })().then((data) => {
+    if (!data) explorePromiseCache = null;
+    return data;
+  });
+  return explorePromiseCache;
 }
 
 const homeFeedPromiseCache = new Map();
@@ -188,32 +292,66 @@ function setBoundedMap(map, key, value, maxSize) {
   }
 }
 
-function addBoundedSet(set, value, maxSize) {
-  if (set.has(value)) return;
-  set.add(value);
-  if (set.size > maxSize) {
-    const oldestVal = set.values().next().value;
-    set.delete(oldestVal);
-  }
-}
-
 export function fetchHomeFeed(page = 1) {
   const pageNum = Math.max(1, Number(page) || 1);
   if (homeFeedPromiseCache.has(pageNum)) {
     return homeFeedPromiseCache.get(pageNum);
   }
 
-  const promise = fetch(`${API_BASE}/music/home?page=${encodeURIComponent(pageNum)}`)
-    .then(async (res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      return json.data || { page: pageNum, quickPicks: [], sections: [], hasMore: false };
-    })
-    .catch((err) => {
-      homeFeedPromiseCache.delete(pageNum);
-      console.warn('[API] fetchHomeFeed error:', err.message);
-      return { page: pageNum, quickPicks: [], sections: [], hasMore: false };
-    });
+  const promise = (async () => {
+    if (isMusicServerAvailable()) {
+      try {
+        const res = await fetch(`${MUSIC_API_BASE}/music/home?page=${encodeURIComponent(pageNum)}`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.data && (json.data.quickPicks?.length || json.data.sections?.length)) {
+            return json.data;
+          }
+        } else if (res.status >= 500) {
+          markMusicServerDown();
+        }
+      } catch (err) {
+        markMusicServerDown();
+        console.warn('[MusicAPI] fetchHomeFeed failed, falling back to InnerTube proxy:', err?.message);
+      }
+    }
+
+    const res =
+      pageNum === 1
+        ? await browseInnerTube('FEmusic_explore').then(async (exploreRes) => {
+            if (exploreRes?.songs?.length > 0 || exploreRes?.sections?.length > 0) {
+              return exploreRes;
+            }
+            return searchInnerTube(HOME_DISCOVERY_QUERIES[0], { filter: 'songs' });
+          })
+        : await searchInnerTube(HOME_DISCOVERY_QUERIES[(pageNum - 1) % HOME_DISCOVERY_QUERIES.length], {
+            filter: 'songs',
+          });
+
+    const songs = (Array.isArray(res?.songs) ? res.songs : []).filter(
+      (s) => !s.durationSecs || s.durationSecs <= 900,
+    );
+    const albums = Array.isArray(res?.albums) ? res.albums : [];
+    const sections = Array.isArray(res?.sections) && res.sections.length > 0 ? [...res.sections] : [];
+    if (sections.length === 0) {
+      if (songs.length > 0) {
+        sections.push({ id: `trending-songs-${pageNum}`, title: 'Trending Songs', items: songs });
+      }
+      if (albums.length > 0) {
+        sections.push({ id: `featured-albums-${pageNum}`, title: 'Featured Albums', items: albums });
+      }
+    }
+    return {
+      page: pageNum,
+      quickPicks: songs,
+      sections,
+      hasMore: pageNum < HOME_DISCOVERY_QUERIES.length,
+    };
+  })().catch((err) => {
+    homeFeedPromiseCache.delete(pageNum);
+    console.warn('[InnerTube] fetchHomeFeed error:', err?.message);
+    return { page: pageNum, quickPicks: [], sections: [], hasMore: false };
+  });
 
   setBoundedMap(homeFeedPromiseCache, pageNum, promise, 20);
   return promise;
@@ -226,6 +364,9 @@ export function prefetchHomeFeed(page) {
 }
 
 export async function fetchRecommendations(limit = 36, refresh = false, options = {}) {
+  if (!hasAuthToken()) {
+    return { recommendations: [], signals: null, isColdStart: true };
+  }
   try {
     const res = await fetch(
       `${API_BASE}/music/recommendations?limit=${encodeURIComponent(limit)}${refresh ? '&refresh=true' : ''}`,
@@ -233,10 +374,62 @@ export async function fetchRecommendations(limit = 36, refresh = false, options 
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+    const dbRecs = Array.isArray(data?.recommendations) ? data.recommendations : [];
+    const signals = data?.signals || null;
+
+    // Enrich DB taste signals (topArtists) with fresh songs from the InnerTube proxy
+    let seedArtists = Array.isArray(signals?.topArtists)
+      ? signals.topArtists.filter(Boolean).slice(0, 3)
+      : [];
+
+    if (seedArtists.length === 0) {
+      const [historyItems, searchItems] = await Promise.all([
+        fetchHistory().catch(() => []),
+        fetchSearchHistory().catch(() => []),
+      ]);
+      const fromHistory = historyItems
+        .map((h) => h?.artist?.split(',')?.[0]?.trim())
+        .filter((a) => a && a !== 'Unknown Artist');
+      const fromSearch = searchItems
+        .map((s) => s?.query?.trim())
+        .filter(Boolean);
+      seedArtists = Array.from(new Set([...fromHistory, ...fromSearch])).slice(0, 3);
+    }
+
+    const merged = [];
+    const seen = new Set();
+    const addTrack = (track) => {
+      const key = track?.videoId || track?.id;
+      if (!key || seen.has(key)) return;
+      if (track.durationSecs && track.durationSecs > 900) return;
+      seen.add(key);
+      merged.push(track);
+    };
+
+    for (const r of dbRecs) addTrack(r);
+
+    if (seedArtists.length > 0 && !options?.signal?.aborted) {
+      const proxyResults = await Promise.all(
+        seedArtists.map((artist) =>
+          searchInnerTube(artist, { filter: 'songs', signal: options?.signal })
+            .then((r) => ({ artist, songs: r?.songs || [] }))
+            .catch(() => ({ artist, songs: [] })),
+        ),
+      );
+      for (const { artist, songs } of proxyResults) {
+        for (const song of songs.slice(0, 8)) {
+          addTrack({
+            ...song,
+            reason: `Inspired by ${artist}`,
+          });
+        }
+      }
+    }
+
     return {
-      recommendations: Array.isArray(data?.recommendations) ? data.recommendations : [],
-      signals: data?.signals || null,
-      isColdStart: Boolean(data?.isColdStart),
+      recommendations: merged.slice(0, limit),
+      signals,
+      isColdStart: Boolean(data?.isColdStart) && merged.length === 0,
     };
   } catch (err) {
     if (err?.name !== 'AbortError') {
@@ -247,31 +440,78 @@ export async function fetchRecommendations(limit = 36, refresh = false, options 
 }
 
 export function prefetchTrack(videoId) {
-  if (!videoId || prefetchedTracksSet.has(videoId)) return;
-  addBoundedSet(prefetchedTracksSet, videoId, 120);
-  fetch(`${API_BASE}/music/prefetch/${encodeURIComponent(videoId)}`).catch(() => {
+  if (!isMusicServerAvailable() || !videoId || prefetchedTracksSet.has(videoId)) return;
+  prefetchedTracksSet.add(videoId);
+  if (prefetchedTracksSet.size > 120) {
+    prefetchedTracksSet.delete(prefetchedTracksSet.values().next().value);
+  }
+  fetch(`${MUSIC_API_BASE}/music/prefetch/${encodeURIComponent(videoId)}`).catch(() => {
     prefetchedTracksSet.delete(videoId);
   });
 }
 
 export async function fetchUpNext(videoId) {
   if (!videoId) return [];
+  if (isMusicServerAvailable()) {
+    try {
+      const res = await fetch(`${MUSIC_API_BASE}/music/upnext/${encodeURIComponent(videoId)}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json?.tracks) && json.tracks.length > 0) {
+          return json.tracks;
+        }
+      } else if (res.status >= 500) {
+        markMusicServerDown();
+      }
+    } catch (err) {
+      markMusicServerDown();
+      console.warn('[MusicAPI] fetchUpNext failed, falling back to InnerTube proxy:', err?.message);
+    }
+  }
+
   try {
-    const res = await fetch(`${API_BASE}/music/upnext/${encodeURIComponent(videoId)}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    return json.tracks || [];
+    let res = await searchInnerTube(String(videoId), { filter: 'songs' });
+    let tracks = (res?.songs || []).filter(
+      (t) => (t.videoId || t.id) !== videoId && (!t.durationSecs || t.durationSecs <= 900),
+    );
+    if (tracks.length === 0) {
+      res = await searchInnerTube('popular music hits', { filter: 'songs' });
+      tracks = (res?.songs || []).filter(
+        (t) => (t.videoId || t.id) !== videoId && (!t.durationSecs || t.durationSecs <= 900),
+      );
+    }
+    return tracks;
   } catch (err) {
-    console.warn('[API] fetchUpNext error:', err.message);
+    console.warn('[InnerTube] fetchUpNext error:', err?.message);
     return [];
   }
 }
 
 export async function searchTracks(query, options = {}) {
   if (!query) return [];
+  if (isMusicServerAvailable()) {
+    try {
+      const res = await fetch(
+        `${MUSIC_API_BASE}/music/search?q=${encodeURIComponent(query)}`,
+        { signal: options?.signal },
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const songs = json?.data?.songs || json?.songs || [];
+        if (Array.isArray(songs) && songs.length > 0) return songs;
+      } else if (res.status >= 500) {
+        markMusicServerDown();
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return [];
+      markMusicServerDown();
+      console.warn('[MusicAPI] searchTracks failed, falling back to InnerTube proxy:', err?.message);
+    }
+  }
+
   try {
-    const res = await searchInnerTube(query, options);
-    return res.songs || [];
+    const res = await searchInnerTube(query, { ...options, filter: 'songs' });
+    return (res.songs || []).filter((s) => !s.durationSecs || s.durationSecs <= 900);
   } catch (err) {
     if (err?.name !== 'AbortError') {
       console.warn('[InnerTube] searchTracks error:', err?.message);
@@ -282,6 +522,37 @@ export async function searchTracks(query, options = {}) {
 
 export async function searchMusic(query, options = {}) {
   if (!query) return { songs: [], artists: [], albums: [], top: null, error: null, errorCode: null };
+  if (isMusicServerAvailable()) {
+    try {
+      const res = await fetch(
+        `${MUSIC_API_BASE}/music/search?q=${encodeURIComponent(query)}`,
+        { signal: options?.signal },
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const data = json?.data || json;
+        if (data && (data.songs?.length || data.artists?.length || data.albums?.length)) {
+          return {
+            songs: data.songs || [],
+            artists: data.artists || [],
+            albums: data.albums || [],
+            top: data.top || null,
+            error: null,
+            errorCode: null,
+          };
+        }
+      } else if (res.status >= 500) {
+        markMusicServerDown();
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        return { songs: [], artists: [], albums: [], top: null, error: null, errorCode: 'ABORTED' };
+      }
+      markMusicServerDown();
+      console.warn('[MusicAPI] searchMusic failed, falling back to InnerTube proxy:', err?.message);
+    }
+  }
+
   try {
     return await searchInnerTube(query, options);
   } catch (err) {
@@ -295,15 +566,15 @@ export async function searchMusic(query, options = {}) {
   }
 }
 
-export async function recordSearchHistory({ query, type = 'all' }, userId) {
+export async function recordSearchHistory({ query, type = 'all' }) {
   const trimmed = String(query || '').trim();
-  if (!trimmed) return null;
+  if (!trimmed || !hasAuthToken()) return null;
   try {
     const res = await fetch(`${API_BASE}/search-history`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeaders(userId),
+        ...getAuthHeaders(),
       },
       body: JSON.stringify({ query: trimmed, type }),
     });
@@ -315,10 +586,11 @@ export async function recordSearchHistory({ query, type = 'all' }, userId) {
   }
 }
 
-export async function fetchSearchHistory(userId) {
+export async function fetchSearchHistory() {
+  if (!hasAuthToken()) return [];
   try {
     const res = await fetch(`${API_BASE}/search-history`, {
-      headers: getAuthHeaders(userId),
+      headers: getAuthHeaders(),
     });
     if (!res.ok) return [];
     const json = await res.json();
@@ -328,12 +600,12 @@ export async function fetchSearchHistory(userId) {
   }
 }
 
-export async function deleteSearchHistoryItem(id, userId) {
-  if (!id) return false;
+export async function deleteSearchHistoryItem(id) {
+  if (!id || !hasAuthToken()) return false;
   try {
     const res = await fetch(`${API_BASE}/search-history/${encodeURIComponent(id)}`, {
       method: 'DELETE',
-      headers: getAuthHeaders(userId),
+      headers: getAuthHeaders(),
     });
     return res.ok;
   } catch {
@@ -341,11 +613,12 @@ export async function deleteSearchHistoryItem(id, userId) {
   }
 }
 
-export async function clearSearchHistory(userId) {
+export async function clearSearchHistory() {
+  if (!hasAuthToken()) return false;
   try {
     const res = await fetch(`${API_BASE}/search-history`, {
       method: 'DELETE',
-      headers: getAuthHeaders(userId),
+      headers: getAuthHeaders(),
     });
     return res.ok;
   } catch {
@@ -355,16 +628,61 @@ export async function clearSearchHistory(userId) {
 
 export async function fetchArtistDetails(artistId, options = {}) {
   if (!artistId) return null;
+  const idStr = String(artistId);
+  if (isMusicServerAvailable()) {
+    try {
+      const res = await fetch(`${MUSIC_API_BASE}/music/artist/${encodeURIComponent(idStr)}`, {
+        signal: options?.signal,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.data) return json.data;
+      } else if (res.status >= 500) {
+        markMusicServerDown();
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return null;
+      markMusicServerDown();
+      console.warn('[MusicAPI] fetchArtistDetails failed, falling back to InnerTube proxy:', err?.message);
+    }
+  }
+
   try {
-    const res = await fetch(`${API_BASE}/music/artist/${encodeURIComponent(artistId)}`, {
-      signal: options?.signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    return json.data || null;
+    if (idStr.startsWith('UC')) {
+      const browsed = await browseArtistInnerTube(idStr, options);
+      if (browsed) return browsed;
+    }
+
+    const res = await searchInnerTube(idStr, options);
+    const artists = Array.isArray(res?.artists) ? res.artists : [];
+    const songs = Array.isArray(res?.songs) ? res.songs : [];
+    const albums = Array.isArray(res?.albums) ? res.albums : [];
+    const matched =
+      artists.find((a) => a.id === idStr || a.browseId === idStr) ||
+      artists[0] ||
+      (res?.top && !res.top.videoId ? res.top : null);
+
+    if (matched?.browseId?.startsWith('UC')) {
+      const browsed = await browseArtistInnerTube(matched.browseId, options);
+      if (browsed) return browsed;
+    }
+
+    if (!matched && songs.length === 0 && albums.length === 0) {
+      return null;
+    }
+
+    return {
+      id: matched?.id || idStr,
+      name: matched?.name || idStr,
+      heroImage: matched?.cover || songs[0]?.cover || albums[0]?.cover || '',
+      subscribers: matched?.subtitle || null,
+      topSongs: songs,
+      albums,
+      description: null,
+    };
   } catch (err) {
     if (err?.name !== 'AbortError') {
-      console.warn('[API] fetchArtistDetails error:', err.message);
+      console.warn('[InnerTube] fetchArtistDetails error:', err?.message);
     }
     return null;
   }
@@ -376,15 +694,59 @@ export function fetchAlbumDetails(albumId) {
     return albumPromiseCache.get(albumId);
   }
 
-  const promise = fetch(`${API_BASE}/music/album/${encodeURIComponent(albumId)}`)
-    .then(async (res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      return json.data || null;
-    })
+  const idStr = String(albumId);
+  const promise = (async () => {
+    if (isMusicServerAvailable()) {
+      try {
+        const res = await fetch(`${MUSIC_API_BASE}/music/album/${encodeURIComponent(idStr)}`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.data) return json.data;
+        } else if (res.status >= 500) {
+          markMusicServerDown();
+        }
+      } catch (err) {
+        markMusicServerDown();
+        console.warn('[MusicAPI] fetchAlbumDetails failed, falling back to InnerTube proxy:', err?.message);
+      }
+    }
+
+    const browsed =
+      idStr.startsWith('MPREb') || idStr.startsWith('OLAK5uy')
+        ? await browseAlbumInnerTube(idStr)
+        : null;
+    if (browsed) return browsed;
+
+    const res = await searchInnerTube(idStr);
+    const albums = Array.isArray(res?.albums) ? res.albums : [];
+    const songs = Array.isArray(res?.songs) ? res.songs : [];
+    const matched =
+      albums.find((a) => a.id === idStr || a.browseId === idStr) ||
+      albums[0] ||
+      null;
+
+    if (matched?.browseId) {
+      const matchedBrowse = await browseAlbumInnerTube(matched.browseId);
+      if (matchedBrowse) return matchedBrowse;
+    }
+
+    if (!matched && songs.length === 0) {
+      return null;
+    }
+
+    return {
+      id: matched?.id || idStr,
+      title: matched?.title || idStr,
+      artist: matched?.artist || songs[0]?.artist || 'Various Artists',
+      year: matched?.year || '',
+      cover: matched?.cover || songs[0]?.cover || '',
+      trackCount: songs.length,
+      tracks: songs,
+    };
+  })()
     .catch((err) => {
       albumPromiseCache.delete(albumId);
-      console.warn('[API] fetchAlbumDetails error:', err.message);
+      console.warn('[InnerTube] fetchAlbumDetails error:', err?.message);
       return null;
     });
 
@@ -419,10 +781,11 @@ export async function fetchTrackLyrics(track) {
 // ==========================================
 // User Library APIs (Favorites, History, Playlists)
 // ==========================================
-export async function fetchFavorites(userId) {
+export async function fetchFavorites() {
+  if (!hasAuthToken()) return [];
   try {
     const res = await fetch(`${API_BASE}/library/favorites`, {
-      headers: getAuthHeaders(userId),
+      headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
@@ -433,14 +796,14 @@ export async function fetchFavorites(userId) {
   }
 }
 
-export async function toggleFavoriteApi(track, userId) {
-  if (!track) return null;
+export async function toggleFavoriteApi(track) {
+  if (!track || !hasAuthToken()) return null;
   try {
     const res = await fetch(`${API_BASE}/library/favorites`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeaders(userId),
+        ...getAuthHeaders(),
       },
       body: JSON.stringify({
         songId: track.id || track.videoId,
@@ -461,10 +824,11 @@ export async function toggleFavoriteApi(track, userId) {
   }
 }
 
-export async function fetchFavoriteArtists(userId) {
+export async function fetchFavoriteArtists() {
+  if (!hasAuthToken()) return [];
   try {
     const res = await fetch(`${API_BASE}/library/artists`, {
-      headers: getAuthHeaders(userId),
+      headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
@@ -475,14 +839,14 @@ export async function fetchFavoriteArtists(userId) {
   }
 }
 
-export async function toggleFavoriteArtistApi(artist, userId) {
-  if (!artist) return null;
+export async function toggleFavoriteArtistApi(artist) {
+  if (!artist || !hasAuthToken()) return null;
   try {
     const res = await fetch(`${API_BASE}/library/artists`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeaders(userId),
+        ...getAuthHeaders(),
       },
       body: JSON.stringify({
         artistId: artist.artistId || artist.id || artist.itemId,
@@ -498,10 +862,11 @@ export async function toggleFavoriteArtistApi(artist, userId) {
   }
 }
 
-export async function fetchFavoriteAlbums(userId) {
+export async function fetchFavoriteAlbums() {
+  if (!hasAuthToken()) return [];
   try {
     const res = await fetch(`${API_BASE}/library/albums`, {
-      headers: getAuthHeaders(userId),
+      headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
@@ -512,14 +877,14 @@ export async function fetchFavoriteAlbums(userId) {
   }
 }
 
-export async function toggleFavoriteAlbumApi(album, userId) {
-  if (!album) return null;
+export async function toggleFavoriteAlbumApi(album) {
+  if (!album || !hasAuthToken()) return null;
   try {
     const res = await fetch(`${API_BASE}/library/albums`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeaders(userId),
+        ...getAuthHeaders(),
       },
       body: JSON.stringify({
         albumId: album.albumId || album.id || album.itemId,
@@ -535,14 +900,14 @@ export async function toggleFavoriteAlbumApi(album, userId) {
   }
 }
 
-export async function logTrackPlay(track, userId) {
-  if (!track) return;
+export async function logTrackPlay(track) {
+  if (!track || !hasAuthToken()) return;
   try {
     await fetch(`${API_BASE}/library/history`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeaders(userId),
+        ...getAuthHeaders(),
       },
       body: JSON.stringify({
         songId: track.id || track.videoId,
@@ -559,10 +924,11 @@ export async function logTrackPlay(track, userId) {
   }
 }
 
-export async function fetchHistory(userId) {
+export async function fetchHistory() {
+  if (!hasAuthToken()) return [];
   try {
     const res = await fetch(`${API_BASE}/library/history`, {
-      headers: getAuthHeaders(userId),
+      headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
@@ -573,10 +939,11 @@ export async function fetchHistory(userId) {
   }
 }
 
-export async function fetchPlaylists(userId) {
+export async function fetchPlaylists() {
+  if (!hasAuthToken()) return [];
   try {
     const res = await fetch(`${API_BASE}/library/playlists`, {
-      headers: getAuthHeaders(userId),
+      headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
@@ -587,13 +954,14 @@ export async function fetchPlaylists(userId) {
   }
 }
 
-export async function createPlaylist(name, userId) {
+export async function createPlaylist(name) {
+  if (!hasAuthToken()) return null;
   try {
     const res = await fetch(`${API_BASE}/library/playlists`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeaders(userId),
+        ...getAuthHeaders(),
       },
       body: JSON.stringify({ name }),
     });
@@ -606,13 +974,14 @@ export async function createPlaylist(name, userId) {
   }
 }
 
-export async function addTrackToPlaylist(playlistId, track, userId) {
+export async function addTrackToPlaylist(playlistId, track) {
+  if (!hasAuthToken()) return null;
   try {
     const res = await fetch(`${API_BASE}/library/playlists/${encodeURIComponent(playlistId)}/tracks`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...getAuthHeaders(userId),
+        ...getAuthHeaders(),
       },
       body: JSON.stringify(track),
     });
@@ -625,11 +994,12 @@ export async function addTrackToPlaylist(playlistId, track, userId) {
   }
 }
 
-export async function deletePlaylist(playlistId, userId) {
+export async function deletePlaylist(playlistId) {
+  if (!hasAuthToken()) return false;
   try {
     const res = await fetch(`${API_BASE}/library/playlists/${encodeURIComponent(playlistId)}`, {
       method: 'DELETE',
-      headers: getAuthHeaders(userId),
+      headers: getAuthHeaders(),
     });
     return res.ok;
   } catch (err) {
@@ -638,11 +1008,12 @@ export async function deletePlaylist(playlistId, userId) {
   }
 }
 
-export async function removeTrackFromPlaylist(playlistId, songId, userId) {
+export async function removeTrackFromPlaylist(playlistId, songId) {
+  if (!hasAuthToken()) return null;
   try {
     const res = await fetch(`${API_BASE}/library/playlists/${encodeURIComponent(playlistId)}/tracks/${encodeURIComponent(songId)}`, {
       method: 'DELETE',
-      headers: getAuthHeaders(userId),
+      headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
@@ -780,7 +1151,10 @@ export function getPartyWebSocketBase() {
 
   const isSecure = window.location.protocol === 'https:';
   const proto = isSecure ? 'wss:' : 'ws:';
-  const envWs = import.meta.env.VITE_WS_URL;
+  const envWs =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? import.meta.env.VITE_WS_URL
+      : undefined;
 
   if (envWs) {
     return envWs.replace(/\/+$/, '');

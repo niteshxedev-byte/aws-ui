@@ -42,6 +42,14 @@ export default defineConfig({
         target: 'ws://localhost:5000',
         ws: true,
       },
+      '/youtubei': {
+        target: 'https://music.youtube.com',
+        changeOrigin: true,
+        headers: {
+          Origin: 'https://music.youtube.com',
+          Referer: 'https://music.youtube.com/',
+        },
+      },
     },
   },
 })
