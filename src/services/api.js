@@ -1,3 +1,5 @@
+import { searchInnerTube } from './innertubeClient';
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
 
 export function getStreamUrl(videoId) {
@@ -268,39 +270,86 @@ export async function fetchUpNext(videoId) {
 export async function searchTracks(query, options = {}) {
   if (!query) return [];
   try {
-    const res = await fetch(`${API_BASE}/music/search?q=${encodeURIComponent(query)}`, {
-      signal: options?.signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    return json.songs || json.results || [];
+    const res = await searchInnerTube(query, options);
+    return res.songs || [];
   } catch (err) {
     if (err?.name !== 'AbortError') {
-      console.warn('[API] searchTracks error:', err.message);
+      console.warn('[InnerTube] searchTracks error:', err?.message);
     }
     return [];
   }
 }
 
 export async function searchMusic(query, options = {}) {
-  if (!query) return { songs: [], artists: [], albums: [], top: null };
+  if (!query) return { songs: [], artists: [], albums: [], top: null, error: null, errorCode: null };
   try {
-    const res = await fetch(`${API_BASE}/music/search?q=${encodeURIComponent(query)}`, {
-      signal: options?.signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    return {
-      songs: json.songs || json.results || [],
-      artists: json.artists || [],
-      albums: json.albums || [],
-      top: json.top || null,
-    };
+    return await searchInnerTube(query, options);
   } catch (err) {
-    if (err?.name !== 'AbortError') {
-      console.warn('[API] searchMusic error:', err.message);
+    if (err?.name === 'AbortError') {
+      return { songs: [], artists: [], albums: [], top: null, error: null, errorCode: 'ABORTED' };
     }
-    return { songs: [], artists: [], albums: [], top: null };
+    const message = err?.message || 'InnerTube search failed.';
+    const errorCode = err?.code || 'INNERTUBE_ERROR';
+    console.warn('[InnerTube] searchMusic error:', errorCode, message);
+    return { songs: [], artists: [], albums: [], top: null, error: message, errorCode };
+  }
+}
+
+export async function recordSearchHistory({ query, type = 'all' }, userId) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return null;
+  try {
+    const res = await fetch(`${API_BASE}/search-history`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(userId),
+      },
+      body: JSON.stringify({ query: trimmed, type }),
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json.item || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchSearchHistory(userId) {
+  try {
+    const res = await fetch(`${API_BASE}/search-history`, {
+      headers: getAuthHeaders(userId),
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return json.items || json.history || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteSearchHistoryItem(id, userId) {
+  if (!id) return false;
+  try {
+    const res = await fetch(`${API_BASE}/search-history/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(userId),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearSearchHistory(userId) {
+  try {
+    const res = await fetch(`${API_BASE}/search-history`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(userId),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 

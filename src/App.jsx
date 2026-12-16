@@ -19,6 +19,9 @@ import {
   fetchUpNext,
   prefetchTrack,
   fetchHistory,
+  fetchSearchHistory,
+  deleteSearchHistoryItem,
+  clearSearchHistory,
   fetchPlaylists,
   getStoredUser,
   getStoredToken,
@@ -174,6 +177,7 @@ export default function App() {
   const [albumsList, setAlbumsList] = useState([]);
   const [queue, setQueue] = useState([]);
   const [historyList, setHistoryList] = useState([]);
+  const [searchHistory, setSearchHistory] = useState([]);
   const [isExploreLoading, setIsExploreLoading] = useState(true);
 
   // BitChord Listen Together & Search State
@@ -303,6 +307,12 @@ export default function App() {
               const isSelfEcho = msg.type === 'state' && msg.fromDeviceId === myDeviceId;
               syncPlaybackFromDeviceState(msg.playback, msg.activeDeviceId || activeDeviceIdRef.current, isSelfEcho);
             }
+          } else if (msg.type === 'search_history:added' && msg.item) {
+            setSearchHistory((prev) => [msg.item, ...prev.filter((i) => i.id !== msg.item.id)].slice(0, 20));
+          } else if (msg.type === 'search_history:deleted' && msg.id) {
+            setSearchHistory((prev) => prev.filter((i) => i.id !== msg.id));
+          } else if (msg.type === 'search_history:cleared') {
+            setSearchHistory([]);
           }
         },
         () => {
@@ -432,12 +442,15 @@ export default function App() {
     });
   }, []);
 
-  // Load history from backend
+  // Load playback and search history from backend
   useEffect(() => {
     fetchHistory().then((hist) => {
       if (Array.isArray(hist)) setHistoryList(hist);
     });
-  }, []);
+    fetchSearchHistory(user?.id).then((items) => {
+      if (Array.isArray(items)) setSearchHistory(items);
+    });
+  }, [user?.id]);
 
   // Fetch real Up Next recommendations whenever current track changes
   useEffect(() => {
@@ -1609,6 +1622,18 @@ export default function App() {
             onSelectAlbum={handleSelectAlbum}
             currentTrack={currentTrack}
             isPlaying={isPlaying}
+            searchHistory={searchHistory}
+            onSearchRecorded={(item) =>
+              setSearchHistory((prev) => [item, ...prev.filter((i) => i.id !== item.id)].slice(0, 20))
+            }
+            onDeleteSearchHistory={async (id) => {
+              const ok = await deleteSearchHistoryItem(id, user?.id);
+              if (ok) setSearchHistory((prev) => prev.filter((i) => i.id !== id));
+            }}
+            onClearSearchHistory={async () => {
+              const ok = await clearSearchHistory(user?.id);
+              if (ok) setSearchHistory([]);
+            }}
           />
         </Suspense>
       )}

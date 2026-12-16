@@ -6,7 +6,7 @@ import {
   RiPauseFill,
   RiUser3Line,
 } from '@remixicon/react';
-import { searchMusic } from '../services/api';
+import { searchMusic, recordSearchHistory } from '../services/api';
 
 /**
  * SearchOverlay — modeled on BitChord Search & Apple Music:
@@ -23,6 +23,10 @@ function SearchOverlay({
   onSelectAlbum,
   currentTrack,
   isPlaying,
+  searchHistory = [],
+  onDeleteSearchHistory,
+  onClearSearchHistory,
+  onSearchRecorded,
 }) {
   const [query, setQuery] = useState('');
   const [songs, setSongs] = useState([]);
@@ -30,6 +34,8 @@ function SearchOverlay({
   const [albums, setAlbums] = useState([]);
   const [activeTab, setActiveTab] = useState('All'); // 'All' | 'Artists' | 'Albums' | 'Songs'
   const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState(null);
+  const [retryToken, setRetryToken] = useState(0);
   const inputRef = useRef(null);
   const searchAbortRef = useRef(null);
 
@@ -50,11 +56,22 @@ function SearchOverlay({
 
     const timer = setTimeout(async () => {
       setIsSearching(true);
+      setSearchError(null);
       const res = await searchMusic(trimmed, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setSongs(res.songs || []);
       setArtists(res.artists || []);
       setAlbums(res.albums || []);
+      if (res.error && res.errorCode !== 'ABORTED') {
+        setSearchError(res.error);
+      } else {
+        const typeKey = activeTab.toLowerCase();
+        const saved = await recordSearchHistory({
+          query: trimmed,
+          type: ['all', 'songs', 'artists', 'albums'].includes(typeKey) ? typeKey : 'all',
+        });
+        if (saved && onSearchRecorded) onSearchRecorded(saved);
+      }
       setIsSearching(false);
     }, 320);
 
@@ -62,7 +79,7 @@ function SearchOverlay({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, retryToken]);
 
   const handleClose = () => {
     if (searchAbortRef.current) {
@@ -320,16 +337,76 @@ function SearchOverlay({
             </>
           )}
 
-          {!isSearching && query && !hasResults && (
+          {!isSearching && searchError && query && (
+            <div className="my-4 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-200 flex items-center justify-between gap-3">
+              <span>{searchError}</span>
+              <button
+                type="button"
+                onClick={() => setRetryToken((n) => n + 1)}
+                className="shrink-0 rounded-lg bg-red-500/20 px-3 py-1.5 font-medium text-white hover:bg-red-500/30"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {!isSearching && !searchError && query && !hasResults && (
             <div className="py-14 text-center text-[#8E8E93] text-xs">
               No results found for &ldquo;{query}&rdquo;
             </div>
           )}
 
           {!query && (
-            <div className="py-14 text-center text-[#6E6E73] text-xs">
-              <RiUser3Line className="w-8 h-8 mx-auto mb-2 opacity-40" />
-              Search artists, songs, and albums
+            <div className="py-6 text-[#6E6E73] text-xs">
+              {searchHistory.length > 0 ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="uppercase tracking-wider text-[11px] font-semibold text-[#8E8E93]">
+                      Recent Searches
+                    </span>
+                    {onClearSearchHistory && (
+                      <button
+                        type="button"
+                        onClick={onClearSearchHistory}
+                        className="text-[11px] text-[#8E8E93] hover:text-white"
+                      >
+                        Clear all
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {searchHistory.map((item) => (
+                      <div
+                        key={item.id || `${item.query}-${item.type}`}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#2E2E32] bg-[#222226] px-3 py-1.5 text-white/85 hover:border-white/30"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleQueryChange(item.query)}
+                          className="text-xs hover:text-white"
+                        >
+                          {item.query}
+                        </button>
+                        {onDeleteSearchHistory && item.id && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSearchHistory(item.id)}
+                            aria-label={`Remove ${item.query}`}
+                            className="text-white/40 hover:text-white"
+                          >
+                            <RiCloseLine className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="py-8 text-center">
+                  <RiUser3Line className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                  Search artists, songs, and albums
+                </div>
+              )}
             </div>
           )}
         </div>

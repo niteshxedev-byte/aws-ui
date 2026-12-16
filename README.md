@@ -21,6 +21,24 @@ This project is an independent, community-driven third-party audio player and re
 
 ---
 
+## Browser-Side InnerTube Architecture (AWS UI Migration)
+
+InnerTube search/query requests are executed **directly from the user's browser** (`src/services/innertubeClient.js`) so traffic originates from client IPs rather than AWS data-center IPs. The backend `server` repo **must not** proxy InnerTube search requests.
+
+### Environment Variables (`.env`)
+- `VITE_INNERTUBE_BASE_URL` — Direct InnerTube endpoint (default: `https://music.youtube.com/youtubei/v1`)
+- `VITE_INNERTUBE_API_KEY` — Optional InnerTube API key override
+- `VITE_API_BASE_URL` — Backend REST API base URL for auth, playlists, and search history (`/api/search-history`)
+- `VITE_WS_URL` — Backend WebSocket URL for real-time `search_history:*` and party/device sync events
+
+### Running Against the `Server` Repo
+1. Copy `.env.example` to `.env` and point `VITE_API_BASE_URL` / `VITE_WS_URL` to your backend server.
+2. Start the frontend: `npm install && npm run dev`
+3. Run unit tests: `npm test`
+4. Production build: `npm run build`
+
+---
+
 ## ✨ Core Features
 
 * **Apple Music-Inspired Fluid UI (Web & Mobile):** Dynamic mesh gradients extracted from album artwork paired with frosted-glass blur surfaces, fluid transitions, and refined typography across both React and React Native.
