@@ -26,9 +26,15 @@ export default function ArtistView({
 
   useEffect(() => {
     if (!artistId) return;
+    let isMounted = true;
     fetchFavoriteArtists().then((list) => {
-      setIsFavorited(list.some((a) => a.itemId === artistId));
+      if (isMounted) {
+        setIsFavorited(list.some((a) => a.itemId === artistId));
+      }
     });
+    return () => {
+      isMounted = false;
+    };
   }, [artistId]);
 
   const handleToggleFavoriteArtist = async () => {
@@ -45,10 +51,11 @@ export default function ArtistView({
   useEffect(() => {
     if (!artistId) return;
 
+    const controller = new AbortController();
     let isMounted = true;
 
-    fetchArtistDetails(artistId).then((data) => {
-      if (!isMounted) return;
+    fetchArtistDetails(artistId, { signal: controller.signal }).then((data) => {
+      if (!isMounted || controller.signal.aborted) return;
       if (data) {
         setArtist(data);
       } else {
@@ -67,8 +74,9 @@ export default function ArtistView({
 
     return () => {
       isMounted = false;
+      controller.abort();
     };
-  }, [artistId, initialName, artistThumbnail]);
+  }, [artistId]);
 
   if (!artistId) return null;
 
@@ -88,7 +96,7 @@ export default function ArtistView({
   return (
     <div className="z-40 fixed inset-0 flex flex-col bg-[#121214] overflow-y-auto text-white select-none">
       {/* Sticky Top Navigation Bar */}
-      <header className="top-0 z-30 sticky flex justify-between items-center bg-[#121214]/80 backdrop-blur-xl px-4 sm:px-8 py-3 border-white/10 border-b">
+      <header className="top-0 z-30 sticky flex justify-between items-center bg-[#121214]/95 px-4 sm:px-8 py-3 border-white/10 border-b">
         <button
           onClick={onClose}
           className="flex items-center space-x-2 bg-white/10 hover:bg-white/15 px-3 py-1.5 rounded-full font-medium text-white/80 hover:text-white text-xs sm:text-sm active:scale-95 transition-all cursor-pointer"
@@ -236,13 +244,15 @@ export default function ArtistView({
                           <img
                             src={song.cover}
                             alt={song.title}
+                            loading="lazy"
+                            decoding="async"
                             className="shadow-md border border-white/10 rounded-lg w-11 h-11 object-cover shrink-0"
                             onError={(e) => {
                               const vid = song.videoId || (song.id && !song.id.startsWith('song-') ? song.id : null);
                               if (vid) {
-                                e.currentTarget.src = `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+                                e.currentTarget.src = `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
                               } else {
-                                e.currentTarget.src = 'https://i.ytimg.com/vi/QWfHUU4tz5c/hqdefault.jpg';
+                                e.currentTarget.src = 'https://i.ytimg.com/vi/QWfHUU4tz5c/mqdefault.jpg';
                               }
                             }}
                           />
@@ -296,6 +306,8 @@ export default function ArtistView({
                         <img
                           src={album.cover}
                           alt={album.title}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           onError={(e) => {
                             e.currentTarget.src = heroImage;

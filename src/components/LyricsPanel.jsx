@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { memo, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import gsap from 'gsap';
 import { RiFocus3Line } from '@remixicon/react';
 import { getPlayerTheme, DEFAULT_PLAYER_THEME_ID } from '../themes/playerThemes';
 import { prefersReducedMotion } from '../utils/player';
+import { usePlaybackTime } from '../utils/playbackTime';
 
 // -----------------------------------------------------------------------------
 // Tuning Constants
@@ -222,15 +223,15 @@ function buildLineWords(line, nextLine) {
 // Component
 // -----------------------------------------------------------------------------
 
-export default function LyricsPanel({
+function LyricsPanel({
   lyrics = [],
-  currentTime = 0,
   isPlaying = false,
   onSeek,
   songTitle = '',
   songArtist = '',
   theme = getPlayerTheme(DEFAULT_PLAYER_THEME_ID),
 }) {
+  const currentTime = usePlaybackTime();
   const containerRef         = useRef(null);
   const lineRefs             = useRef({});
   const activeWordRefs       = useRef([]);
@@ -266,6 +267,19 @@ export default function LyricsPanel({
       containerRef.current.scrollTop = 0;
     }
   }, [songTitle, songArtist]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    return () => {
+      if (userScrollTimeoutRef.current) {
+        clearTimeout(userScrollTimeoutRef.current);
+        userScrollTimeoutRef.current = null;
+      }
+      if (container) {
+        gsap.killTweensOf(container);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     lyricsRef.current = lyrics;
@@ -314,8 +328,12 @@ export default function LyricsPanel({
       return;
     }
 
-    let rafId;
+    let rafId = null;
     const tick = () => {
+      if (document.visibilityState !== 'visible') {
+        rafId = null;
+        return;
+      }
       if (!lastAudioRef.current) return;
 
       const frameTimestamp = performance.now();
@@ -339,8 +357,23 @@ export default function LyricsPanel({
       rafId = requestAnimationFrame(tick);
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && rafId === null) {
+        rafId = requestAnimationFrame(tick);
+      } else if (document.visibilityState !== 'visible' && rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    if (document.visibilityState === 'visible') {
+      rafId = requestAnimationFrame(tick);
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [isPlaying, activeLineWords]);
 
   const scrollToActive = useCallback((instant = false) => {
@@ -469,6 +502,7 @@ export default function LyricsPanel({
                 key={`${lineIndex}-${line.time}`}
                 ref={(element) => {
                   if (element) lineRefs.current[lineIndex] = element;
+                  else delete lineRefs.current[lineIndex];
                 }}
                 role="button"
                 tabIndex={0}
@@ -483,12 +517,14 @@ export default function LyricsPanel({
                 onMouseLeave={() => setHoveredIdx(null)}
                 style={{
                   filter: effectiveLineBlur,
-                  transform: `${lineScale} translateZ(0)`,
+                  transform: lineScale,
                   opacity: effectiveLineOpacity,
                 }}
-                className={`group transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none cursor-pointer origin-left will-change-[transform,filter,opacity] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-2xl ${
+                className={`group transition-[transform,opacity,filter] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none cursor-pointer origin-left ${
+                  Math.abs(relativeIndex) <= 2 ? 'will-change-transform' : ''
+                } focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-2xl ${
                   isActiveLine ? 'font-bold' : 'font-medium'
-                } ${useActivePill ? 'px-4 py-2.5 bg-white/[0.08] border border-white/[0.10] backdrop-blur-sm' : ''}`}
+                } ${useActivePill ? 'px-4 py-2.5 bg-white/[0.08] border border-white/[0.10]' : ''}`}
               >
                 {isInstrumentalMarker ? (
                   <div className="flex items-center space-x-2.5 py-4">
@@ -535,7 +571,7 @@ export default function LyricsPanel({
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
                         }}
-                        className="inline-block transition-transform duration-150 ease-out will-change-transform"
+                        className="inline-block transition-transform duration-150 ease-out"
                       >
                         {wordData.text}
                       </span>
@@ -560,3 +596,5 @@ export default function LyricsPanel({
     </div>
   );
 }
+
+export default memo(LyricsPanel);

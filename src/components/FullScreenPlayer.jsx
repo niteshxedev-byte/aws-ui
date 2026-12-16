@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { memo, useState, useEffect, useRef, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import gsap from 'gsap';
 import {
@@ -35,8 +35,49 @@ import {
   resolveTrackCover,
   clampFiniteNumber,
 } from '../utils/player';
+import { usePlaybackTime, getPlaybackTime } from '../utils/playbackTime';
 
-export default function FullScreenPlayer({
+const FullScreenDockScrubber = memo(function FullScreenDockScrubber({ duration, onDockSeek, formatTime }) {
+  const currentTime = usePlaybackTime();
+  const ratio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+
+  return (
+    <div className="flex flex-col flex-1 justify-center pr-1 min-w-0">
+      <div className="group/scrub relative flex items-center w-full h-3 cursor-pointer">
+        <div className="relative bg-white/25 rounded-full w-full h-1 sm:h-1.5 group-hover/scrub:h-2 overflow-hidden transition-[height] duration-150">
+          <div
+            className="bg-white rounded-full w-full h-full origin-left"
+            style={{ transform: `scaleX(${ratio})` }}
+          />
+        </div>
+
+        <div
+          className="top-1/2 absolute bg-white opacity-0 group-hover/scrub:opacity-100 shadow-md -ml-1 rounded-full w-2.5 sm:w-3 h-2.5 sm:h-3 transition-opacity -translate-y-1/2 pointer-events-none"
+          style={{ left: `${ratio * 100}%` }}
+        />
+
+        <input
+          type="range"
+          min="0"
+          max={duration || 100}
+          value={currentTime}
+          onChange={onDockSeek}
+          className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+          aria-label="Seek track time"
+        />
+      </div>
+
+      <div className="flex justify-between items-center -mt-0.5 font-mono tabular-nums text-[9px] text-white/50 sm:text-[10px] select-none">
+        <span>{formatTime ? formatTime(currentTime) : currentTime}</span>
+        <span>
+          -{formatTime ? formatTime(Math.max(0, duration - currentTime)) : 0}
+        </span>
+      </div>
+    </div>
+  );
+});
+
+function FullScreenPlayer({
   isOpen,
   onClose,
   currentTrack,
@@ -44,7 +85,6 @@ export default function FullScreenPlayer({
   isFavorited,
   isShuffle,
   isRepeat,
-  currentTime,
   duration,
   volume,
   isMuted,
@@ -96,30 +136,35 @@ export default function FullScreenPlayer({
   const prevTrackVideoIdRef = useRef(trackVideoId);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
-  const currentTimeRef = useRef(currentTime);
-  currentTimeRef.current = currentTime;
+  const flipRafRef = useRef(null);
   const fallbackCover = getYouTubeThumbnailUrl(trackVideoId);
   const displayCover = resolveTrackCover(currentTrack) || fallbackCover;
 
-  // Bootstrap YouTube IFrame Player API once globally
+  // Bootstrap YouTube IFrame Player API lazily only when Video Mode is requested
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (!isOpen || !isVideoMode || typeof window === 'undefined') return;
     if (window.YT && window.YT.Player) {
       setIsYtApiLoaded(true);
       return;
     }
     const prevReady = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
+    const handleReady = () => {
       if (typeof prevReady === 'function') prevReady();
       setIsYtApiLoaded(true);
     };
+    window.onYouTubeIframeAPIReady = handleReady;
     if (!document.getElementById('bitchord-yt-api-script')) {
       const script = document.createElement('script');
       script.id = 'bitchord-yt-api-script';
       script.src = 'https://www.youtube.com/iframe_api';
       document.body.appendChild(script);
     }
-  }, []);
+    return () => {
+      if (window.onYouTubeIframeAPIReady === handleReady) {
+        window.onYouTubeIframeAPIReady = prevReady;
+      }
+    };
+  }, [isOpen, isVideoMode]);
 
   // Auto-hide controls in Theater Mode after 3.2 seconds of mouse inactivity (disabled while music list or volume dragging is active)
   const handleMouseMove = useCallback(() => {
@@ -154,49 +199,45 @@ export default function FullScreenPlayer({
 
   // Synchronized Audio <-> Music Video switcher
   const handleSetVideoMode = useCallback((enable) => {
-    setIsVideoMode((prev) => {
-      const nextState = typeof enable === 'boolean' ? enable : !prev;
-      if (nextState === prev) return prev;
+    const nextState = typeof enable === 'boolean' ? enable : !isVideoMode;
+    if (nextState === isVideoMode) return;
 
-      if (nextState) {
-        // Entering Video Mode: preserve exact current playback timestamp
-        videoStartTimeRef.current = currentTime;
-        wasPlayingBeforeVideoRef.current = isPlaying;
-        setIsVideoPlaying(true);
-        // Explicitly pause & mute background audio element
-        onVideoModeChange?.(true);
-      } else {
-        // Exiting Video Mode: read video timestamp and resume audio
-        let resumeTime = currentTime;
-        if (ytPlayerRef.current && typeof ytPlayerRef.current.getCurrentTime === 'function') {
-          try {
-            const cur = ytPlayerRef.current.getCurrentTime();
-            if (typeof cur === 'number' && !isNaN(cur) && cur >= 0) {
-              resumeTime = cur;
-            }
-          } catch (e) { }
-        }
-
-        if (videoSyncIntervalRef.current) {
-          clearInterval(videoSyncIntervalRef.current);
-          videoSyncIntervalRef.current = null;
-        }
-        if (ytPlayerRef.current) {
-          try {
-            ytPlayerRef.current.destroy();
-          } catch (e) { }
-          ytPlayerRef.current = null;
-        }
-
-        setIsTheaterMode(false);
-        setIsTheaterQueueOpen(false);
-        // Switching from Video to Audio: seamlessly resume playback at exact timestamp without pausing
-        onVideoModeChange?.(false, resumeTime, true);
-        onSeek?.({ target: { value: resumeTime } });
+    const liveTime = getPlaybackTime();
+    if (nextState) {
+      videoStartTimeRef.current = liveTime;
+      wasPlayingBeforeVideoRef.current = isPlaying;
+      setIsVideoPlaying(true);
+      setIsVideoMode(true);
+      onVideoModeChange?.(true);
+    } else {
+      let resumeTime = liveTime;
+      if (ytPlayerRef.current && typeof ytPlayerRef.current.getCurrentTime === 'function') {
+        try {
+          const cur = ytPlayerRef.current.getCurrentTime();
+          if (typeof cur === 'number' && !isNaN(cur) && cur >= 0) {
+            resumeTime = cur;
+          }
+        } catch { }
       }
-      return nextState;
-    });
-  }, [currentTime, isPlaying, onSeek, onVideoModeChange]);
+
+      if (videoSyncIntervalRef.current) {
+        clearInterval(videoSyncIntervalRef.current);
+        videoSyncIntervalRef.current = null;
+      }
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.destroy();
+        } catch { }
+        ytPlayerRef.current = null;
+      }
+
+      setIsTheaterMode(false);
+      setIsTheaterQueueOpen(false);
+      setIsVideoMode(false);
+      onVideoModeChange?.(false, resumeTime, true);
+      onSeekRef.current?.({ target: { value: resumeTime } });
+    }
+  }, [isVideoMode, isPlaying, onVideoModeChange]);
 
   // Dedicated dock controls for video mode (no YT controls needed)
   const handleDockPlayPause = useCallback(() => {
@@ -412,7 +453,6 @@ export default function FullScreenPlayer({
 
       if (isVideoMode) {
         videoStartTimeRef.current = 0;
-        onSeek?.({ target: { value: 0 } });
         onSeekRef.current?.({ target: { value: 0 } });
 
         if (ytPlayerRef.current && typeof ytPlayerRef.current.loadVideoById === 'function') {
@@ -469,7 +509,9 @@ export default function FullScreenPlayer({
     }
     const firstRect = leftColRef.current.getBoundingClientRect();
     action();
-    requestAnimationFrame(() => {
+    if (flipRafRef.current) cancelAnimationFrame(flipRafRef.current);
+    flipRafRef.current = requestAnimationFrame(() => {
+      flipRafRef.current = null;
       if (!leftColRef.current) return;
       const lastRect = leftColRef.current.getBoundingClientRect();
       const deltaX = firstRect.left - lastRect.left;
@@ -497,7 +539,6 @@ export default function FullScreenPlayer({
       opacity: 0,
       x: 40,
       scale: 0.96,
-      filter: 'blur(6px)',
       duration: 0.2,
       ease: 'power2.in',
       onComplete: () => {
@@ -521,27 +562,53 @@ export default function FullScreenPlayer({
     if (panelMode !== null && rightColRef.current && !isClosingRef.current) {
       gsap.fromTo(
         rightColRef.current,
-        { opacity: 0, x: 40, scale: 0.96, filter: 'blur(6px)' },
+        { opacity: 0, x: 40, scale: 0.96 },
         {
           opacity: 1,
           x: 0,
           scale: 1,
-          filter: 'blur(0px)',
           duration: 0.38,
           ease: 'power2.out',
-          clearProps: 'transform,filter',
+          clearProps: 'transform',
         }
       );
     }
   }, [panelMode]);
 
-  // Sync browser fullscreen status
+  // Sync browser fullscreen status only while player is open
   useEffect(() => {
+    if (!isOpen) return;
     const handleFsChange = () => {
       setIsBrowserFullScreen(Boolean(document.fullscreenElement));
     };
     document.addEventListener('fullscreenchange', handleFsChange);
     return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, [isOpen]);
+
+  // Unmount cleanup for YT player, polling interval, rAF, and GSAP tweens
+  useEffect(() => {
+    const container = containerRef.current;
+    const rightCol = rightColRef.current;
+    const leftCol = leftColRef.current;
+    return () => {
+      if (videoSyncIntervalRef.current) {
+        clearInterval(videoSyncIntervalRef.current);
+        videoSyncIntervalRef.current = null;
+      }
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.destroy();
+        } catch { }
+        ytPlayerRef.current = null;
+      }
+      if (flipRafRef.current) {
+        cancelAnimationFrame(flipRafRef.current);
+        flipRafRef.current = null;
+      }
+      if (container) gsap.killTweensOf(container);
+      if (rightCol) gsap.killTweensOf(rightCol);
+      if (leftCol) gsap.killTweensOf(leftCol);
+    };
   }, []);
 
   const handleClosePlayer = useCallback(() => {
@@ -625,12 +692,12 @@ export default function FullScreenPlayer({
         );
       }
 
-      // 4. Right column (Lyrics or Up Next) glides in from the right with glass blur reveal
+      // 4. Right column (Lyrics or Up Next) glides in from the right
       if (rightColRef.current) {
         tl.fromTo(
           rightColRef.current,
-          { opacity: 0, x: 45, filter: 'blur(8px)' },
-          { opacity: 1, x: 0, filter: 'blur(0px)', duration: 0.5, ease: 'power3.out', clearProps: 'transform,filter,opacity' },
+          { opacity: 0, x: 45 },
+          { opacity: 1, x: 0, duration: 0.5, ease: 'power3.out', clearProps: 'transform,opacity' },
           '-=0.44'
         );
       }
@@ -941,16 +1008,12 @@ export default function FullScreenPlayer({
                 }`
                 }`}
             >
-              {/* Radiosity Ambient Glow */}
-              <img
-                src={displayCover}
-                alt=""
-                className={`-z-10 absolute inset-0 opacity-45 blur-2xl rounded-2xl w-full h-full object-cover scale-100 transition-opacity duration-500 filter ${isTheaterMode && isVideoMode ? 'hidden' : 'block'
-                  }`}
-                onError={(e) => {
-                  if (trackVideoId) {
-                    e.currentTarget.src = `https://i.ytimg.com/vi/${trackVideoId}/hqdefault.jpg`;
-                  }
+              {/* Lightweight Radiosity Ambient Glow */}
+              <div
+                aria-hidden="true"
+                className={`-z-10 absolute -inset-6 opacity-55 rounded-3xl pointer-events-none ${isTheaterMode && isVideoMode ? 'hidden' : 'block'}`}
+                style={{
+                  background: `radial-gradient(circle at 50% 50%, ${currentTrack?.palette?.[0] || 'rgba(250,45,72,0.35)'} 0%, transparent 70%)`,
                 }}
               />
 
@@ -1171,7 +1234,6 @@ export default function FullScreenPlayer({
                   <div className="flex-1 w-full min-h-0 overflow-hidden">
                     <LyricsPanel
                       lyrics={currentTrack.lyrics || []}
-                      currentTime={currentTime}
                       isPlaying={isPlaying}
                       onSeek={(secs) => {
                         const e = { target: { value: secs } };
@@ -1362,45 +1424,7 @@ export default function FullScreenPlayer({
           <div className="bg-white/20 mx-1.5 sm:mx-3 w-px h-4 shrink-0" aria-hidden="true" />
 
           {/* Right: Integrated Scrubber Bar */}
-          <div className="flex flex-col flex-1 justify-center pr-1 min-w-0">
-            {/* Track Line */}
-            <div className="group/scrub relative flex items-center w-full h-3 cursor-pointer">
-              <div className="relative bg-white/25 rounded-full w-full h-1 sm:h-1.5 group-hover/scrub:h-2 overflow-hidden transition-all duration-150">
-                <div
-                  className="bg-white rounded-full h-full transition-[width] duration-100 ease-linear"
-                  style={{
-                    width: `${duration > 0 ? (currentTime / duration) * 100 : 0}%`,
-                  }}
-                />
-              </div>
-
-              {/* Glowing scrubber thumb knob */}
-              <div
-                className="top-1/2 absolute bg-white opacity-0 group-hover/scrub:opacity-100 shadow-md -ml-1 rounded-full w-2.5 sm:w-3 h-2.5 sm:h-3 transition-opacity -translate-y-1/2 pointer-events-none"
-                style={{
-                  left: `${duration > 0 ? (currentTime / duration) * 100 : 0}%`,
-                }}
-              />
-
-              <input
-                type="range"
-                min="0"
-                max={duration || 100}
-                value={currentTime}
-                onChange={handleDockSeek}
-                className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
-                aria-label="Seek track time"
-              />
-            </div>
-
-            {/* Time Displays: Elapsed & Remaining */}
-            <div className="flex justify-between items-center -mt-0.5 font-mono tabular-nums text-[9px] text-white/50 sm:text-[10px] select-none">
-              <span>{formatTime ? formatTime(currentTime) : currentTime}</span>
-              <span>
-                -{formatTime ? formatTime(Math.max(0, duration - currentTime)) : 0}
-              </span>
-            </div>
-          </div>
+          <FullScreenDockScrubber duration={duration} onDockSeek={handleDockSeek} formatTime={formatTime} />
         </div>
 
         {/* Right Corner: Lyrics, Queue, Volume Slider */}
@@ -1605,7 +1629,7 @@ export default function FullScreenPlayer({
           {/* Fullscreen Button (hidden on mobile, visible on sm+) */}
           <button
             onClick={toggleBrowserFullScreen}
-            className="hidden sm:flex justify-center items-center bg-white/10 hover:bg-white/20 backdrop-blur-md rounded-full w-8 sm:w-9 h-8 sm:h-9 text-white/70 hover:text-white active:scale-90 transition-all cursor-pointer"
+            className="hidden sm:flex justify-center items-center bg-white/12 hover:bg-white/22 rounded-full w-8 sm:w-9 h-8 sm:h-9 text-white/75 hover:text-white active:scale-90 transition-[background-color,color,transform] cursor-pointer"
             title={isBrowserFullScreen ? 'Exit Full Screen' : 'Enter Full Screen'}
             aria-label={isBrowserFullScreen ? 'Exit Full Screen' : 'Enter Full Screen'}
           >
@@ -1620,7 +1644,7 @@ export default function FullScreenPlayer({
           <button
             id="close-player-btn"
             onClick={handleClosePlayer}
-            className="flex justify-center items-center bg-white/10 hover:bg-white/20 backdrop-blur-md rounded-full w-8 sm:w-9 h-8 sm:h-9 text-white/70 hover:text-white active:scale-90 transition-all cursor-pointer"
+            className="flex justify-center items-center bg-white/12 hover:bg-white/22 rounded-full w-8 sm:w-9 h-8 sm:h-9 text-white/75 hover:text-white active:scale-90 transition-[background-color,color,transform] cursor-pointer"
             title="Close (Esc)"
             aria-label="Close Player"
           >
@@ -1631,3 +1655,5 @@ export default function FullScreenPlayer({
     </div>
   );
 }
+
+export default memo(FullScreenPlayer);

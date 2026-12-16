@@ -67,7 +67,7 @@ export default function PlaylistView({
   return (
     <div className="z-40 fixed inset-0 flex flex-col bg-[#121214] overflow-y-auto text-white select-none">
       {/* Sticky Top Navigation Bar */}
-      <header className="top-0 z-30 sticky flex justify-between items-center bg-[#121214]/85 backdrop-blur-xl px-4 sm:px-8 py-3 border-white/10 border-b">
+      <header className="top-0 z-30 sticky flex justify-between items-center bg-[#121214]/95 px-4 sm:px-8 py-3 border-white/10 border-b">
         <button
           onClick={onClose}
           className="flex items-center space-x-2 bg-white/10 hover:bg-white/15 px-3 py-1.5 rounded-full font-medium text-white/80 hover:text-white text-xs sm:text-sm active:scale-95 transition-all cursor-pointer"
@@ -99,17 +99,16 @@ export default function PlaylistView({
               {coverImage ? (
                 <>
                   <div
-                    className="-z-10 absolute inset-0 opacity-50 blur-2xl saturate-200 rounded-2xl scale-95 pointer-events-none"
+                    className="-z-10 absolute -inset-4 opacity-55 rounded-3xl pointer-events-none"
                     style={{
-                      backgroundImage: `url(${coverImage})`,
-                      backgroundSize: 'cover',
-                      backgroundPosition: 'center',
+                      background: 'radial-gradient(circle at 50% 50%, rgba(250,45,72,0.28) 0%, transparent 70%)',
                     }}
                     aria-hidden="true"
                   />
                   <img
                     src={coverImage}
                     alt={displayName}
+                    decoding="async"
                     className="shadow-2xl border border-white/15 rounded-2xl w-full h-full object-cover"
                   />
                 </>
@@ -212,15 +211,17 @@ export default function PlaylistView({
 
                         {/* Song Cover Thumbnail */}
                         <img
-                          src={track.cover || 'https://i.ytimg.com/vi/QWfHUU4tz5c/hqdefault.jpg'}
+                          src={track.cover || 'https://i.ytimg.com/vi/QWfHUU4tz5c/mqdefault.jpg'}
                           alt={track.title}
+                          loading="lazy"
+                          decoding="async"
                           className="w-10 h-10 rounded-lg object-cover shrink-0 bg-white/10 border border-white/10"
                           onError={(e) => {
                             const vid = track.videoId || (track.id && !track.id.startsWith('song-') ? track.id : null);
                             if (vid) {
-                              e.currentTarget.src = `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+                              e.currentTarget.src = `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
                             } else {
-                              e.currentTarget.src = 'https://i.ytimg.com/vi/QWfHUU4tz5c/hqdefault.jpg';
+                              e.currentTarget.src = 'https://i.ytimg.com/vi/QWfHUU4tz5c/mqdefault.jpg';
                             }
                           }}
                         />

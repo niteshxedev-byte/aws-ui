@@ -301,7 +301,7 @@ export default function AuthModal({
       */}
       <div
         ref={modalRef}
-        className="relative bg-[#161619]/95 shadow-[0_24px_70px_rgba(0,0,0,0.85)] backdrop-blur-3xl border border-white/10 rounded-2xl w-full max-w-[440px] max-h-[90vh] overflow-y-auto scrollbar-none text-white transition-all"
+        className="relative bg-[#161619]/98 shadow-[0_24px_70px_rgba(0,0,0,0.85)] border border-white/10 rounded-2xl w-full max-w-[440px] max-h-[90vh] overflow-y-auto scrollbar-none text-white"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header Glow & Apple Badge */}

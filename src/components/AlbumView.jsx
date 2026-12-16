@@ -33,9 +33,15 @@ export default function AlbumView({
 
   useEffect(() => {
     if (!albumId) return;
+    let isMounted = true;
     fetchFavoriteAlbums().then((list) => {
-      setIsFavorited(list.some((a) => a.itemId === albumId));
+      if (isMounted) {
+        setIsFavorited(list.some((a) => a.itemId === albumId));
+      }
     });
+    return () => {
+      isMounted = false;
+    };
   }, [albumId]);
 
   const handleToggleFavoriteAlbum = async () => {
@@ -75,7 +81,7 @@ export default function AlbumView({
     return () => {
       isMounted = false;
     };
-  }, [albumId, initialAlbum]);
+  }, [albumId]);
 
   if (!albumId) return null;
 
@@ -110,7 +116,7 @@ export default function AlbumView({
   return (
     <div className="z-40 fixed inset-0 flex flex-col bg-[#121214] overflow-y-auto text-white select-none">
       {/* Sticky Top Navigation Bar */}
-      <header className="top-0 z-30 sticky flex justify-between items-center bg-[#121214]/85 backdrop-blur-xl px-4 sm:px-8 py-3 border-white/10 border-b">
+      <header className="top-0 z-30 sticky flex justify-between items-center bg-[#121214]/95 px-4 sm:px-8 py-3 border-white/10 border-b">
         <button
           onClick={onClose}
           className="flex items-center space-x-2 bg-white/10 hover:bg-white/15 px-3 py-1.5 rounded-full font-medium text-white/80 hover:text-white text-xs sm:text-sm active:scale-95 transition-all cursor-pointer"
@@ -168,19 +174,18 @@ export default function AlbumView({
             <section className="flex md:flex-row flex-col items-center md:items-end gap-6 sm:gap-10">
               {/* Artwork with Radiosity Glow Shadow */}
               <div className="relative w-48 sm:w-60 md:w-64 aspect-square shrink-0">
-                {/* Ambient glow behind artwork */}
+                {/* Lightweight ambient glow behind artwork */}
                 <div
-                  className="-z-10 absolute inset-0 opacity-50 blur-2xl saturate-200 rounded-2xl scale-95 pointer-events-none"
+                  className="-z-10 absolute -inset-4 opacity-55 rounded-3xl pointer-events-none"
                   style={{
-                    backgroundImage: `url(${cover})`,
-                    backgroundSize: 'cover',
-                    backgroundPosition: 'center',
+                    background: 'radial-gradient(circle at 50% 50%, rgba(250,45,72,0.28) 0%, transparent 70%)',
                   }}
                   aria-hidden="true"
                 />
                 <img
                   src={cover}
                   alt={title}
+                  decoding="async"
                   className="shadow-2xl border border-white/15 rounded-2xl w-full h-full object-cover"
                   onError={(e) => {
                     e.currentTarget.src = 'https://i.ytimg.com/vi/QWfHUU4tz5c/hqdefault.jpg';
@@ -258,7 +263,7 @@ export default function AlbumView({
             </section>
 
             {/* 2. Numbered Tracklist Table */}
-            <section className="bg-white/[0.02] backdrop-blur-md border border-white/10 rounded-2xl overflow-hidden">
+            <section className="bg-white/[0.03] border border-white/10 rounded-2xl overflow-hidden">
               <div className="divide-y divide-white/[0.06]">
                 {tracks.map((track, idx) => {
                   const isCurrent =

@@ -1,3 +1,4 @@
+import { memo, useCallback, useEffect, useRef } from 'react';
 import {
   RiRadio2Fill,
   RiPlayFill,
@@ -56,17 +57,30 @@ const GENRES_MOODS = [
   { id: 'genre-focus', name: 'Focus & Study', query: 'Deep Focus Ambient Piano', color: 'from-[#4B5563] to-[#1F2937]' },
 ];
 
-export default function RadioView({ onPlaySong }) {
-  const handleStationPlay = async (query) => {
+function RadioView({ onPlaySong }) {
+  const abortRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+    };
+  }, []);
+
+  const handleStationPlay = useCallback(async (query) => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      const tracks = await searchTracks(query);
-      if (tracks && tracks.length > 0) {
+      const tracks = await searchTracks(query, { signal: controller.signal });
+      if (!controller.signal.aborted && tracks && tracks.length > 0) {
         onPlaySong(tracks[0]);
       }
     } catch (e) {
-      console.warn('Could not launch radio station:', e);
+      if (e?.name !== 'AbortError') {
+        console.warn('Could not launch radio station:', e);
+      }
     }
-  };
+  }, [onPlaySong]);
 
   return (
     <div className="space-y-12 mx-auto px-6 sm:px-10 lg:px-12 2xl:px-16 py-6 w-full max-w-[2200px] select-none anim-fade-in">
@@ -107,7 +121,7 @@ export default function RadioView({ onPlaySong }) {
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 text-[10px] font-bold tracking-widest uppercase">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#FA2D48] animate-ping" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#FA2D48]" />
                     {station.listeners}
                   </span>
                   <RiRadio2Fill className="w-5 h-5 text-white/50 group-hover:text-white transition-colors" />
@@ -172,3 +186,5 @@ export default function RadioView({ onPlaySong }) {
     </div>
   );
 }
+
+export default memo(RadioView);

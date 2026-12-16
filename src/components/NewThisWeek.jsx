@@ -1,7 +1,8 @@
+import { memo } from 'react';
 import { RiPlayFill, RiArrowRightSLine } from '@remixicon/react';
 import { prefetchAlbumDetails } from '../services/api';
 
-export default function NewThisWeek({ albums = [], onPlayAlbum, onSelectAlbum, isLoading = false }) {
+function NewThisWeek({ albums = [], onPlayAlbum, onSelectAlbum, isLoading = false }) {
   return (
     <section
       data-scroll
@@ -44,19 +45,20 @@ export default function NewThisWeek({ albums = [], onPlayAlbum, onSelectAlbum, i
             }}
             className="group space-y-2 cursor-pointer"
           >
-            <div className="relative bg-[#1E1E22] shadow-md group-hover:shadow-xl border border-[#28282A] rounded-xl w-full aspect-square overflow-hidden transition-all">
+            <div className="relative bg-[#1E1E22] shadow-md border border-[#28282A] rounded-xl w-full aspect-square overflow-hidden">
               <img
                 src={album.cover}
                 alt={album.title}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 loading="lazy"
+                decoding="async"
               />
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   onPlayAlbum(album);
                 }}
-                className="right-2.5 bottom-2.5 absolute flex justify-center items-center bg-[#FA2D48] opacity-0 group-hover:opacity-100 shadow-lg rounded-full w-10 h-10 text-white hover:scale-110 transition-all translate-y-2 group-hover:translate-y-0 duration-200 cursor-pointer transform"
+                className="right-2.5 bottom-2.5 absolute flex justify-center items-center bg-[#FA2D48] opacity-0 group-hover:opacity-100 shadow-lg rounded-full w-10 h-10 text-white hover:scale-110 transition-[opacity,transform] translate-y-2 group-hover:translate-y-0 duration-200 cursor-pointer transform"
                 title={`Play ${album.title}`}
               >
                 <RiPlayFill className="ml-0.5 w-5 h-5 text-white" />
@@ -77,3 +79,5 @@ export default function NewThisWeek({ albums = [], onPlayAlbum, onSelectAlbum, i
     </section>
   );
 }
+
+export default memo(NewThisWeek);

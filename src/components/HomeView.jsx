@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { memo, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   RiPlayFill,
   RiPauseFill,
@@ -21,7 +21,7 @@ import Footer from './Footer';
  * 4. New This Week: Curated Albums grid.
  * 5. Recently Played: Playback history with instant replay.
  */
-export default function HomeView({
+function HomeView({
   onPlaySong,
   onSelectAlbum,
   onSelectArtist,
@@ -40,18 +40,26 @@ export default function HomeView({
   const [recommendations, setRecommendations] = useState([]);
   const [loadingRecs, setLoadingRecs] = useState(true);
   const [isRefreshingRecs, setIsRefreshingRecs] = useState(false);
+  const isMountedRef = useRef(true);
+  const recsAbortRef = useRef(null);
 
   const loadRecommendations = useCallback((forceRefresh = false) => {
+    if (recsAbortRef.current) recsAbortRef.current.abort();
+    const controller = new AbortController();
+    recsAbortRef.current = controller;
+
     if (forceRefresh) setIsRefreshingRecs(true);
     else setLoadingRecs(true);
 
-    return fetchRecommendations(16, forceRefresh)
+    return fetchRecommendations(16, forceRefresh, { signal: controller.signal })
       .then((res) => {
+        if (!isMountedRef.current || controller.signal.aborted) return;
         if (res?.recommendations?.length > 0) {
           setRecommendations(res.recommendations);
         }
       })
       .finally(() => {
+        if (!isMountedRef.current || controller.signal.aborted) return;
         setLoadingRecs(false);
         setIsRefreshingRecs(false);
       });
@@ -61,6 +69,7 @@ export default function HomeView({
     setLoadingQuickPicks(true);
     return fetchHomeFeed(1)
       .then((res) => {
+        if (!isMountedRef.current) return;
         if (res?.quickPicks?.length > 0) {
           setQuickPicks(res.quickPicks);
         }
@@ -69,14 +78,21 @@ export default function HomeView({
         }
       })
       .finally(() => {
-        setLoadingQuickPicks(false);
+        if (isMountedRef.current) setLoadingQuickPicks(false);
       });
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     loadInitialHome();
     loadRecommendations(false);
+    return () => {
+      isMountedRef.current = false;
+      if (recsAbortRef.current) recsAbortRef.current.abort();
+    };
   }, [loadInitialHome, loadRecommendations]);
+
+  const recentHistory = useMemo(() => history.slice(0, 16), [history]);
 
   // Blend top TF.js personalized recommendations into Quick Picks (first 6 slots + live picks)
   const blendedQuickPicks = useMemo(() => {
@@ -192,7 +208,7 @@ export default function HomeView({
                   onClick={() => onPlaySong(song)}
                   onMouseEnter={() => song.videoId && prefetchTrack(song.videoId)}
                   onFocus={() => song.videoId && prefetchTrack(song.videoId)}
-                  className={`group flex items-center space-x-3 p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 hover:border-white/15 transition-all cursor-pointer ${
+                  className={`group flex items-center space-x-3 p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 hover:border-white/15 transition-colors cursor-pointer ${
                     isCurrent ? 'bg-white/[0.08] border-white/20' : ''
                   }`}
                 >
@@ -200,13 +216,15 @@ export default function HomeView({
                     <img
                       src={song.cover}
                       alt={song.title}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       onError={(e) => {
                         const vid = song.videoId || (song.id && !song.id.startsWith('song-') ? song.id : null);
                         if (vid) {
-                          e.currentTarget.src = `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+                          e.currentTarget.src = `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
                         } else {
-                          e.currentTarget.src = 'https://i.ytimg.com/vi/QWfHUU4tz5c/hqdefault.jpg';
+                          e.currentTarget.src = 'https://i.ytimg.com/vi/QWfHUU4tz5c/mqdefault.jpg';
                         }
                       }}
                     />
@@ -287,7 +305,7 @@ export default function HomeView({
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-4">
-            {history.slice(0, 16).map((item, idx) => (
+            {recentHistory.map((item, idx) => (
               <div
                 key={`${item.songId || item.id}-${idx}`}
                 onClick={() => onPlaySong(item)}
@@ -297,11 +315,13 @@ export default function HomeView({
                   <img
                     src={item.cover}
                     alt={item.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     onError={(e) => {
                       const vid = item.videoId || (item.songId && !item.songId.startsWith('song-') ? item.songId : null) || (item.id && !item.id.startsWith('song-') ? item.id : null);
                       if (vid) {
-                        e.currentTarget.src = `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+                        e.currentTarget.src = `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
                       } else {
                         e.currentTarget.style.display = 'none';
                       }
@@ -362,15 +382,16 @@ export default function HomeView({
                   }}
                   className="group space-y-2 cursor-pointer"
                 >
-                  <div className="relative bg-[#1E1E22] shadow-md group-hover:shadow-xl border border-[#28282A] rounded-xl w-full aspect-square overflow-hidden transition-all">
+                  <div className="relative bg-[#1E1E22] shadow-md border border-[#28282A] rounded-xl w-full aspect-square overflow-hidden">
                     <img
                       src={item.cover}
                       alt={item.title}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       loading="lazy"
+                      decoding="async"
                     />
                     <div
-                      className={`right-2.5 bottom-2.5 absolute flex justify-center items-center bg-[#FA2D48] shadow-lg rounded-full w-10 h-10 text-white transition-all duration-200 ${
+                      className={`right-2.5 bottom-2.5 absolute flex justify-center items-center bg-[#FA2D48] shadow-lg rounded-full w-10 h-10 text-white transition-[opacity,transform] duration-200 ${
                         isTrackPlaying
                           ? 'opacity-100 translate-y-0'
                           : 'opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0'
@@ -451,20 +472,21 @@ export default function HomeView({
                     onFocus={() => item.videoId && prefetchTrack(item.videoId)}
                     className="group space-y-2 cursor-pointer"
                   >
-                    <div className="relative bg-[#1E1E22] shadow-md group-hover:shadow-xl border border-[#28282A] rounded-xl w-full aspect-square overflow-hidden transition-all">
+                    <div className="relative bg-[#1E1E22] shadow-md border border-[#28282A] rounded-xl w-full aspect-square overflow-hidden">
                       <img
                         src={item.cover}
                         alt={item.title}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         loading="lazy"
+                        decoding="async"
                         onError={(e) => {
                           if (item.videoId) {
-                            e.currentTarget.src = `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`;
+                            e.currentTarget.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`;
                           }
                         }}
                       />
                       <div
-                        className={`right-2.5 bottom-2.5 absolute flex justify-center items-center bg-[#FA2D48] shadow-lg rounded-full w-10 h-10 text-white transition-all duration-200 ${
+                        className={`right-2.5 bottom-2.5 absolute flex justify-center items-center bg-[#FA2D48] shadow-lg rounded-full w-10 h-10 text-white transition-[opacity,transform] duration-200 ${
                           isTrackPlaying
                             ? 'opacity-100 translate-y-0'
                             : 'opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0'
@@ -526,3 +548,5 @@ export default function HomeView({
         </>
   );
 }
+
+export default memo(HomeView);

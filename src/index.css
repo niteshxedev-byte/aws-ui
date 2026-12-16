@@ -4,7 +4,6 @@
 @import "swiper/css/navigation";
 @import "swiper/css/pagination";
 @import "swiper/css/free-mode";
-@import "locomotive-scroll/locomotive-scroll.css";
 
 @theme {
   --font-display: 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -31,7 +30,6 @@
 
   font-family: 'SF Pro Text', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size-adjust: from-font;
-  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -97,13 +95,12 @@ blockquote {
 .swiper-button-prev {
   width: 32px !important;
   height: 32px !important;
-  background: rgba(30, 30, 32, 0.75) !important;
-  backdrop-filter: blur(12px) !important;
+  background: rgba(30, 30, 32, 0.88) !important;
   border-radius: 50% !important;
   color: #FFFFFF !important;
   border: 1px solid rgba(255, 255, 255, 0.15) !important;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5) !important;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease, background-color 0.2s ease !important;
   z-index: 20 !important;
 }
 
@@ -136,53 +133,49 @@ blockquote {
   display: none !important;
 }
 
-/* Apple Music Equalizer Waveform Animations */
+/* Apple Music Equalizer Waveform Animations (GPU-composited scaleY) */
 @keyframes eq1 {
-
-  0%,
-  100% {
-    height: 4px;
+  0%, 100% {
+    transform: scaleY(0.22);
   }
-
   50% {
-    height: 18px;
+    transform: scaleY(0.95);
   }
 }
 
 @keyframes eq2 {
-
-  0%,
-  100% {
-    height: 16px;
+  0%, 100% {
+    transform: scaleY(0.85);
   }
-
   50% {
-    height: 6px;
+    transform: scaleY(0.3);
   }
 }
 
 @keyframes eq3 {
-
-  0%,
-  100% {
-    height: 8px;
+  0%, 100% {
+    transform: scaleY(0.42);
   }
-
   50% {
-    height: 20px;
+    transform: scaleY(1);
   }
 }
 
 @keyframes eq4 {
-
-  0%,
-  100% {
-    height: 17px;
+  0%, 100% {
+    transform: scaleY(0.9);
   }
-
   50% {
-    height: 5px;
+    transform: scaleY(0.28);
   }
+}
+
+.eq-bar-1,
+.eq-bar-2,
+.eq-bar-3,
+.eq-bar-4 {
+  height: 18px;
+  transform-origin: bottom;
 }
 
 .eq-bar-1 {
@@ -203,7 +196,7 @@ blockquote {
 
 .eq-bar-paused {
   animation-play-state: paused !important;
-  height: 4px !important;
+  transform: scaleY(0.22) !important;
 }
 
 /* Custom scrub bar slider styling */
@@ -232,25 +225,19 @@ blockquote {
   transform: scale(1.15);
 }
 
-/* Skeleton shimmer placeholder (respects prefers-reduced-motion) */
+/* Skeleton shimmer placeholder (GPU-composited opacity pulse, respects prefers-reduced-motion) */
 @keyframes skeleton-wave {
-  0% {
-    background-position: 200% 0;
+  0%, 100% {
+    opacity: 0.45;
   }
-  100% {
-    background-position: -200% 0;
+  50% {
+    opacity: 0.9;
   }
 }
 
 .skeleton-shimmer {
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.04) 25%,
-    rgba(255, 255, 255, 0.1) 50%,
-    rgba(255, 255, 255, 0.04) 75%
-  );
-  background-size: 200% 100%;
-  animation: skeleton-wave 1.6s ease-in-out infinite;
+  background: rgba(255, 255, 255, 0.08);
+  animation: skeleton-wave 1.5s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

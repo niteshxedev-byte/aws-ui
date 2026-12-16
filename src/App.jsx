@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
 import gsap from 'gsap';
-import LocomotiveScroll from 'locomotive-scroll';
 import { getTrackLyrics, getTrackPalette } from './musicData';
 import { safeDecodeURIComponent, clampFiniteNumber } from './utils/player';
+import { getPlaybackTime, setPlaybackTime } from './utils/playbackTime';
 import {
   fetchExplore,
   fetchTrackLyrics,
@@ -33,17 +33,18 @@ import {
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import PlayerBar from './components/PlayerBar';
-import FullScreenPlayer from './components/FullScreenPlayer';
-import ListenTogetherModal from './components/ListenTogetherModal';
-import SearchOverlay from './components/SearchOverlay';
-import AuthModal from './components/AuthModal';
-import ArtistView from './components/ArtistView';
-import AlbumView from './components/AlbumView';
-import PlaylistView from './components/PlaylistView';
 import HomeView from './components/HomeView';
-import RadioView from './components/RadioView';
-import LibraryView from './components/LibraryView';
-import UpNextDrawer from './components/UpNextDrawer';
+
+const FullScreenPlayer = lazy(() => import('./components/FullScreenPlayer'));
+const ListenTogetherModal = lazy(() => import('./components/ListenTogetherModal'));
+const SearchOverlay = lazy(() => import('./components/SearchOverlay'));
+const AuthModal = lazy(() => import('./components/AuthModal'));
+const ArtistView = lazy(() => import('./components/ArtistView'));
+const AlbumView = lazy(() => import('./components/AlbumView'));
+const PlaylistView = lazy(() => import('./components/PlaylistView'));
+const RadioView = lazy(() => import('./components/RadioView'));
+const LibraryView = lazy(() => import('./components/LibraryView'));
+const UpNextDrawer = lazy(() => import('./components/UpNextDrawer'));
 
 const formatTime = (secs) => {
   const m = Math.floor(secs / 60);
@@ -154,11 +155,6 @@ export default function App() {
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
-  const [currentTime, setCurrentTime] = useState(0);
-  const currentTimeRef = useRef(currentTime);
-  useEffect(() => {
-    currentTimeRef.current = currentTime;
-  }, [currentTime]);
   const [duration, setDuration] = useState(0);
   const durationRef = useRef(duration);
   useEffect(() => {
@@ -236,7 +232,7 @@ export default function App() {
 
     const posSec = Math.max(0, (playback.positionMs || 0) / 1000);
     if (!isSelfEcho && typeof playback.positionMs === 'number') {
-      setCurrentTime(posSec);
+      setPlaybackTime(posSec);
     }
 
     if (!isSelfEcho && typeof playback.isPlaying === 'boolean') {
@@ -365,7 +361,7 @@ export default function App() {
           durationSecs: durSecs,
           durationMs: durSecs * 1000,
         },
-        positionMs: Math.floor((currentTimeRef.current || 0) * 1000),
+        positionMs: Math.floor((getPlaybackTime() || 0) * 1000),
         isPlaying: typeof play === 'boolean' ? play : isPlayingRef.current,
       } : null,
     }));
@@ -381,11 +377,9 @@ export default function App() {
       const now = performance.now();
       const deltaSec = (now - lastTick) / 1000;
       lastTick = now;
-      setCurrentTime((prev) => {
-        const maxDur = durationRef.current || 0;
-        const next = prev + deltaSec;
-        return maxDur > 0 ? Math.min(maxDur, next) : next;
-      });
+      const maxDur = durationRef.current || 0;
+      const next = getPlaybackTime() + deltaSec;
+      setPlaybackTime(maxDur > 0 ? Math.min(maxDur, next) : next);
     }, 250);
 
     return () => clearInterval(timer);
@@ -492,7 +486,8 @@ export default function App() {
   const pageContainerRef = useRef(null);
   const scrollContainerRef = useRef(null);
   const scrollContentRef = useRef(null);
-  const locomotiveRef = useRef(null);
+  const fetchedLyricsKeysRef = useRef(new Set());
+  const sidebarResizeTimerRef = useRef(null);
   const audioRef = useRef(null);
 
   // 1. Initial Load: Fetch live explore data from backend
@@ -524,56 +519,68 @@ export default function App() {
     loadExplore();
   }, [loadExplore]);
 
-  // 2. Fetch favorites from backend
+  // 2. Fetch favorites once on mount / auth change and derive isFavorited locally
   useEffect(() => {
+    let active = true;
     fetchFavorites().then((favs) => {
-      if (Array.isArray(favs)) {
-        const idSet = new Set(favs.map((f) => f.songId || f.videoId));
-        setFavoriteIds(idSet);
-        const activeId = currentTrack?.id || currentTrack?.videoId;
-        setIsFavorited(Boolean(activeId && idSet.has(activeId)));
-      }
+      if (!active || !Array.isArray(favs)) return;
+      const idSet = new Set(favs.map((f) => f.songId || f.videoId));
+      setFavoriteIds(idSet);
     });
-  }, [currentTrack?.id, currentTrack?.videoId]);
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
-  // 3. Fetch real synced lyrics for current track
+  useEffect(() => {
+    const activeId = currentTrack?.id || currentTrack?.videoId;
+    setIsFavorited(Boolean(activeId && favoriteIds.has(activeId)));
+  }, [currentTrack?.id, currentTrack?.videoId, favoriteIds]);
+
+  const cacheLyricsBounded = useCallback((key, lines) => {
+    setLiveLyrics((prev) => {
+      const entries = Object.entries(prev).filter(([k]) => k !== key);
+      if (entries.length >= 24) {
+        entries.shift();
+      }
+      entries.push([key, lines]);
+      return Object.fromEntries(entries);
+    });
+  }, []);
+
+  // 3. Fetch real synced lyrics for current track (no liveLyrics dep loop)
   useEffect(() => {
     const trackKey = currentTrack?.id || currentTrack?.videoId;
-    if (trackKey && !liveLyrics[trackKey]) {
-      fetchTrackLyrics(currentTrack).then((res) => {
-        if (res?.lines?.length) {
-          setLiveLyrics((prev) => ({ ...prev, [trackKey]: res.lines }));
-        }
-      });
-    }
-  }, [currentTrack, liveLyrics]);
+    if (!trackKey || fetchedLyricsKeysRef.current.has(trackKey)) return;
+    fetchedLyricsKeysRef.current.add(trackKey);
+    fetchTrackLyrics(currentTrack).then((res) => {
+      if (res?.lines?.length) {
+        cacheLyricsBounded(trackKey, res.lines);
+      }
+    });
+  }, [currentTrack, cacheLyricsBounded]);
 
   // 3b. Prefetch next track in queue (stream URL + lyrics) for instant gapless transitions
   useEffect(() => {
     const nextTrack = queue?.[0];
     if (!nextTrack) return;
     const nextVid = nextTrack.videoId || nextTrack.id;
-    if (nextVid) {
-      prefetchTrack(nextVid);
-      if (!liveLyrics[nextVid]) {
-        fetchTrackLyrics(nextTrack).then((res) => {
-          if (res?.lines?.length) {
-            setLiveLyrics((prev) => ({ ...prev, [nextVid]: res.lines }));
-          }
-        });
-      }
+    if (!nextVid) return;
+    prefetchTrack(nextVid);
+    if (!fetchedLyricsKeysRef.current.has(nextVid)) {
+      fetchedLyricsKeysRef.current.add(nextVid);
+      fetchTrackLyrics(nextTrack).then((res) => {
+        if (res?.lines?.length) {
+          cacheLyricsBounded(nextVid, res.lines);
+        }
+      });
     }
-  }, [queue, liveLyrics]);
+  }, [queue, cacheLyricsBounded]);
 
-  const handleResize = () => {
-    locomotiveRef.current?.resize();
-  };
+  const handleResize = useCallback(() => {}, []);
 
   const toggleSidebar = useCallback(() => {
     setIsSidebarOpen((prev) => !prev);
-    setTimeout(() => {
-      locomotiveRef.current?.resize();
-    }, 400);
   }, []);
 
   // Keyboard shortcut: Cmd/Ctrl + B to toggle Sidebar ON/OFF
@@ -612,32 +619,24 @@ export default function App() {
     return () => ctx.revert();
   }, []);
 
-  // Locomotive Scroll v5 Smooth Inertial Scrolling Integration
+  // Unmount cleanup for audio element, party socket, and timers
   useEffect(() => {
-    if (!scrollContainerRef.current || !scrollContentRef.current) return;
-
-    let locoScroll = null;
-    try {
-      locoScroll = new LocomotiveScroll({
-        lenisOptions: {
-          wrapper: scrollContainerRef.current,
-          content: scrollContentRef.current,
-          smoothWheel: true,
-          syncTouch: false,
-          duration: 1.2,
-          easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
-        },
-      });
-      locomotiveRef.current = locoScroll;
-    } catch (err) {
-      console.warn('LocomotiveScroll init error:', err);
-    }
-
+    const audioEl = audioRef.current;
     return () => {
-      if (locoScroll) {
-        locoScroll.destroy();
+      if (sidebarResizeTimerRef.current) clearTimeout(sidebarResizeTimerRef.current);
+      if (partyReconnectTimerRef.current) clearTimeout(partyReconnectTimerRef.current);
+      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+      if (partySocketRef.current) {
+        try {
+          partySocketRef.current.close();
+        } catch { }
+        partySocketRef.current = null;
       }
-      locomotiveRef.current = null;
+      if (audioEl) {
+        audioEl.pause();
+        audioEl.removeAttribute('src');
+        audioEl.load();
+      }
     };
   }, []);
 
@@ -665,11 +664,11 @@ export default function App() {
     }
   }, [volume, isMuted]);
 
-  const handleTimeUpdate = () => {
+  const handleTimeUpdate = useCallback(() => {
     if (audioRef.current) {
-      setCurrentTime(audioRef.current.currentTime);
+      setPlaybackTime(audioRef.current.currentTime);
     }
-  };
+  }, []);
 
   const handleLoadedMetadata = () => {
     if (audioRef.current && audioRef.current.duration) {
@@ -690,7 +689,7 @@ export default function App() {
         audioRef.current.muted = isMuted;
         const validResume = typeof resumeTime === 'number' && !isNaN(resumeTime) && resumeTime >= 0 ? resumeTime : null;
         if (validResume !== null) {
-          setCurrentTime(validResume);
+          setPlaybackTime(validResume);
           try {
             audioRef.current.currentTime = validResume;
           } catch (e) { }
@@ -705,12 +704,12 @@ export default function App() {
             try {
               if (validResume !== null && validResume > 0) {
                 audioRef.current.currentTime = validResume;
-                setCurrentTime(validResume);
+                setPlaybackTime(validResume);
               }
               await audioRef.current.play();
               if (validResume !== null && validResume > 0) {
                 audioRef.current.currentTime = validResume;
-                setCurrentTime(validResume);
+                setPlaybackTime(validResume);
               }
               setIsPlaying(true);
             } catch (err) {
@@ -779,7 +778,7 @@ export default function App() {
     };
 
     setCurrentTrack(normalizedSong);
-    setCurrentTime(0);
+    setPlaybackTime(0);
     setDuration(normalizedSong.durationSecs || 180);
 
     const isRemoteDevice = Boolean(activeDeviceIdRef.current && activeDeviceIdRef.current !== myDeviceId);
@@ -790,7 +789,7 @@ export default function App() {
 
       if (isRemoteDevice) {
         audio.pause();
-        setCurrentTime(0);
+        setPlaybackTime(0);
         setIsPlaying(true);
       } else {
         const isSameSrc = audio.src && audio.src.endsWith(streamUrl);
@@ -806,7 +805,7 @@ export default function App() {
           // When in Video Mode, keep background audio strictly muted & paused to prevent audio clash
           audio.pause();
           audio.muted = true;
-          setCurrentTime(0);
+          setPlaybackTime(0);
           setIsPlaying(true);
         } else {
           try {
@@ -814,7 +813,7 @@ export default function App() {
             if (playPromise !== undefined) {
               await playPromise;
               audio.currentTime = 0;
-              setCurrentTime(0);
+              setPlaybackTime(0);
               setIsPlaying(true);
             }
           } catch (err) {
@@ -935,17 +934,18 @@ export default function App() {
       const nextPlaying = !isPlaying;
       setIsPlaying(nextPlaying);
 
+      const liveTime = getPlaybackTime();
       if (deviceSocketRef.current?.readyState === WebSocket.OPEN) {
         deviceSocketRef.current.send(JSON.stringify({
           type: 'control',
           action: nextPlaying ? 'play' : 'pause',
-          positionMs: Math.floor(currentTime * 1000),
+          positionMs: Math.floor(liveTime * 1000),
         }));
       }
 
       if (partyStateRef.current?.code) {
         sendPartyControl(nextPlaying ? 'play' : 'pause', {
-          positionMs: currentTime * 1000,
+          positionMs: liveTime * 1000,
         });
       }
       return;
@@ -954,6 +954,7 @@ export default function App() {
     if (!audioRef.current) return;
 
     const isCurrentlyPaused = audioRef.current.paused;
+    const liveTime = getPlaybackTime();
 
     if (isCurrentlyPaused) {
       const vid = currentTrack?.videoId || 'QWfHUU4tz5c';
@@ -965,8 +966,8 @@ export default function App() {
         const playPromise = audioRef.current.play();
         if (playPromise !== undefined) {
           await playPromise;
-          if (currentTime > 0 && Math.abs(audioRef.current.currentTime - currentTime) > 1.5) {
-            audioRef.current.currentTime = currentTime;
+          if (liveTime > 0 && Math.abs(audioRef.current.currentTime - liveTime) > 1.5) {
+            audioRef.current.currentTime = liveTime;
           }
           setIsPlaying(true);
         }
@@ -985,14 +986,14 @@ export default function App() {
       deviceSocketRef.current.send(JSON.stringify({
         type: 'control',
         action: isCurrentlyPaused ? 'play' : 'pause',
-        positionMs: Math.floor(currentTime * 1000),
+        positionMs: Math.floor(liveTime * 1000),
       }));
     }
 
     // If in party, send play/pause control
     if (partyStateRef.current?.code) {
       sendPartyControl(isCurrentlyPaused ? 'play' : 'pause', {
-        positionMs: currentTime * 1000,
+        positionMs: liveTime * 1000,
       });
     }
   };
@@ -1020,10 +1021,11 @@ export default function App() {
 
   const handleSeek = useCallback((e) => {
     const rawVal = typeof e === 'number' ? e : e?.target?.value;
-    const maxDur = Number.isFinite(duration) && duration > 0 ? duration : 36000;
+    const dur = durationRef.current;
+    const maxDur = Number.isFinite(dur) && dur > 0 ? dur : 36000;
     const val = clampFiniteNumber(rawVal, 0, maxDur, 0);
     const isRemoteDevice = Boolean(activeDeviceIdRef.current && activeDeviceIdRef.current !== myDeviceId);
-    setCurrentTime(val);
+    setPlaybackTime(val);
     if (!isRemoteDevice && audioRef.current && !isVideoModeActiveRef.current) {
       audioRef.current.currentTime = val;
     }
@@ -1061,9 +1063,7 @@ export default function App() {
       Library: '/library',
     };
     navigate(routeMap[id] || '/');
-    if (locomotiveRef.current) {
-      locomotiveRef.current.scrollTo(0, { duration: 0.8 });
-    } else if (scrollContainerRef.current) {
+    if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
@@ -1113,7 +1113,7 @@ export default function App() {
 
       setCurrentTrack(newTrack);
       setDuration(newTrack.durationSecs);
-      setCurrentTime(targetSec);
+      setPlaybackTime(targetSec);
       setIsPlaying(Boolean(pb.isPlaying));
 
       if (audioRef.current && !isVideoModeActiveRef.current) {
@@ -1148,7 +1148,7 @@ export default function App() {
       if (pb.positionMs !== undefined) {
         if (Math.abs(audioRef.current.currentTime - targetSec) > 2.5) {
           audioRef.current.currentTime = targetSec;
-          setCurrentTime(targetSec);
+          setPlaybackTime(targetSec);
         }
       }
     }
@@ -1204,6 +1204,9 @@ export default function App() {
         if (ws.readyState === 1) {
           ws.send(JSON.stringify({ type: 'sync' }));
         }
+        if (pingIntervalRef.current) {
+          clearInterval(pingIntervalRef.current);
+        }
         pingIntervalRef.current = setInterval(() => {
           if (ws.readyState === 1) {
             ws.send(JSON.stringify({ type: 'ping', clientMs: Date.now() }));
@@ -1244,7 +1247,7 @@ export default function App() {
       displayName: displayName || user?.userName,
       initialTrack,
       isPlaying,
-      positionMs: currentTime * 1000,
+      positionMs: getPlaybackTime() * 1000,
     });
     setPartyState(data);
     connectParty(data.code, data.token);
@@ -1317,6 +1320,16 @@ export default function App() {
     songsList.slice(12, 16),
   ], [songsList]);
 
+  const enrichedCurrentTrack = useMemo(() => {
+    if (!currentTrack) return null;
+    const key = currentTrack.id || currentTrack.videoId;
+    return {
+      ...currentTrack,
+      lyrics: liveLyrics[key] || getTrackLyrics(currentTrack),
+      palette: getTrackPalette(currentTrack),
+    };
+  }, [currentTrack, liveLyrics]);
+
   return (
     <div
       ref={pageContainerRef}
@@ -1354,6 +1367,7 @@ export default function App() {
         />
 
         {/* Main Content Body (Client-Side Routes) */}
+        <Suspense fallback={null}>
         <Routes>
           <Route
             path="/"
@@ -1490,6 +1504,7 @@ export default function App() {
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </div>
 
       {/* Real HTML5 Audio Element with direct live streaming (no local files stored) */}
@@ -1525,7 +1540,6 @@ export default function App() {
         isShuffle={isShuffle}
         isRepeat={isRepeat}
         showQueue={showQueue}
-        currentTime={currentTime}
         duration={duration}
         volume={volume}
         isMuted={isMuted}
@@ -1551,87 +1565,100 @@ export default function App() {
       />
 
       {/* 5. Apple Music & BitChord Fullscreen Now Playing Overlay */}
-      {currentTrack && (
-        <FullScreenPlayer
-          isOpen={isMaximized}
-          onClose={() => setIsMaximized(false)}
-          currentTrack={{
-            ...currentTrack,
-            lyrics: liveLyrics[currentTrack.id || currentTrack.videoId] || getTrackLyrics(currentTrack),
-            palette: getTrackPalette(currentTrack),
-          }}
-        isPlaying={isPlaying}
-        isFavorited={isFavorited}
-        isShuffle={isShuffle}
-        isRepeat={isRepeat}
-        currentTime={currentTime}
-        duration={duration}
-        volume={volume}
-        isMuted={isMuted}
-        queue={queue}
-        onTogglePlay={togglePlay}
-        onToggleFavorite={toggleFavorite}
-        onToggleShuffle={() => setIsShuffle(!isShuffle)}
-        onToggleRepeat={() => setIsRepeat(!isRepeat)}
-        onPrev={playPrev}
-        onNext={playNext}
-        onSeek={handleSeek}
-        onVolumeChange={(e) => {
-          setVolume(Number(e.target.value));
-          if (isMuted) setIsMuted(false);
-        }}
-        onToggleMute={() => setIsMuted(!isMuted)}
-        onPlayTrack={playSong}
-        onVideoModeChange={handleVideoModeChange}
-        formatTime={formatTime}
-      />
+      {currentTrack && isMaximized && (
+        <Suspense fallback={null}>
+          <FullScreenPlayer
+            isOpen={isMaximized}
+            onClose={() => setIsMaximized(false)}
+            currentTrack={enrichedCurrentTrack}
+            isPlaying={isPlaying}
+            isFavorited={isFavorited}
+            isShuffle={isShuffle}
+            isRepeat={isRepeat}
+            duration={duration}
+            volume={volume}
+            isMuted={isMuted}
+            queue={queue}
+            onTogglePlay={togglePlay}
+            onToggleFavorite={toggleFavorite}
+            onToggleShuffle={() => setIsShuffle(!isShuffle)}
+            onToggleRepeat={() => setIsRepeat(!isRepeat)}
+            onPrev={playPrev}
+            onNext={playNext}
+            onSeek={handleSeek}
+            onVolumeChange={(e) => {
+              setVolume(Number(e.target.value));
+              if (isMuted) setIsMuted(false);
+            }}
+            onToggleMute={() => setIsMuted(!isMuted)}
+            onPlayTrack={playSong}
+            onVideoModeChange={handleVideoModeChange}
+            formatTime={formatTime}
+          />
+        </Suspense>
       )}
 
       {/* 6. Live Search Modal Overlay with Artist, Album & Song Results */}
-      <SearchOverlay
-        isOpen={isSearchOpen}
-        onClose={() => setIsSearchOpen(false)}
-        onPlaySong={playSong}
-        onSelectArtist={handleSelectArtist}
-        onSelectAlbum={handleSelectAlbum}
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
-      />
+      {isSearchOpen && (
+        <Suspense fallback={null}>
+          <SearchOverlay
+            isOpen={isSearchOpen}
+            onClose={() => setIsSearchOpen(false)}
+            onPlaySong={playSong}
+            onSelectArtist={handleSelectArtist}
+            onSelectAlbum={handleSelectAlbum}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+          />
+        </Suspense>
+      )}
 
       {/* 7. Listen Together Party Room Modal */}
-      <ListenTogetherModal
-        isOpen={isPartyModalOpen}
-        onClose={() => setIsPartyModalOpen(false)}
-        partyState={partyState}
-        onCreateParty={handleCreateParty}
-        onJoinParty={handleJoinParty}
-        onLeaveParty={handleLeaveParty}
-        onToggleHostOnly={handleToggleHostOnly}
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
-        user={user}
-        onOpenAuth={handleOpenAuth}
-      />
+      {isPartyModalOpen && (
+        <Suspense fallback={null}>
+          <ListenTogetherModal
+            isOpen={isPartyModalOpen}
+            onClose={() => setIsPartyModalOpen(false)}
+            partyState={partyState}
+            onCreateParty={handleCreateParty}
+            onJoinParty={handleJoinParty}
+            onLeaveParty={handleLeaveParty}
+            onToggleHostOnly={handleToggleHostOnly}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            user={user}
+            onOpenAuth={handleOpenAuth}
+          />
+        </Suspense>
+      )}
 
       {/* 11. Up Next Queue Drawer */}
-      <UpNextDrawer
-        isOpen={showQueue}
-        onClose={() => setShowQueue(false)}
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
-        queue={queue}
-        onPlaySong={playSong}
-        onRemoveFromQueue={(idx) => setQueue((prev) => prev.filter((_, i) => i !== idx))}
-        onClearQueue={() => setQueue([])}
-      />
+      {showQueue && (
+        <Suspense fallback={null}>
+          <UpNextDrawer
+            isOpen={showQueue}
+            onClose={() => setShowQueue(false)}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            queue={queue}
+            onPlaySong={playSong}
+            onRemoveFromQueue={(idx) => setQueue((prev) => prev.filter((_, i) => i !== idx))}
+            onClearQueue={() => setQueue([])}
+          />
+        </Suspense>
+      )}
 
       {/* 12. Authentication Modal (Sign In / Create Account) */}
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        initialMode={authModalMode}
-        onAuthSuccess={handleAuthSuccess}
-      />
+      {isAuthModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={isAuthModalOpen}
+            onClose={() => setIsAuthModalOpen(false)}
+            initialMode={authModalMode}
+            onAuthSuccess={handleAuthSuccess}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

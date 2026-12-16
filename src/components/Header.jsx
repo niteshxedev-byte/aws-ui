@@ -1,5 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
-import gsap from 'gsap';
+import { memo, useState, useRef, useEffect } from 'react';
 import {
   RiSideBarLine,
   RiMusic2Fill,
@@ -13,7 +12,7 @@ import {
 
 const APP_NAME = import.meta.env.VITE_APP_TITLE || 'SoundWave';
 
-export default function Header({
+function Header({
   isSidebarOpen = true,
   onToggleSidebar,
   onNavClick,
@@ -29,11 +28,6 @@ export default function Header({
 
   const handleToggleClick = (e) => {
     e.stopPropagation();
-    gsap.fromTo(
-      e.currentTarget,
-      { scale: 0.88 },
-      { scale: 1, duration: 0.25, ease: 'back.out(2)' }
-    );
     onToggleSidebar?.();
   };
 
@@ -51,7 +45,7 @@ export default function Header({
   }, [isUserMenuOpen]);
 
   return (
-    <header className="top-0 z-30 sticky flex justify-between items-center bg-[#121212]/85 backdrop-blur-md px-4 sm:px-8 lg:px-12 border-[#242426] border-b h-14 select-none">
+    <header className="top-0 z-30 sticky flex justify-between items-center bg-[#121212]/95 px-4 sm:px-8 lg:px-12 border-[#242426] border-b h-14 select-none">
       {/* LEFT ZONE: Clean macOS Sidebar Reveal & Brand */}
       <div className="flex items-center space-x-3">
         {/* Mobile & Tablet (< lg): Always show Menu button and Brand */}
@@ -144,7 +138,7 @@ export default function Header({
 
             {/* User Dropdown Menu */}
             {isUserMenuOpen && (
-              <div className="right-0 z-50 absolute bg-[#1A1A1E]/95 shadow-2xl backdrop-blur-2xl mt-2 p-1.5 border border-white/10 rounded-xl w-56 text-white anim-fade-in">
+              <div className="right-0 z-50 absolute bg-[#1A1A1E]/98 shadow-2xl mt-2 p-1.5 border border-white/10 rounded-xl w-56 text-white anim-fade-in">
                 <div className="px-3 py-2 border-[#2A2A30] border-b">
                   <div className="flex items-center space-x-1.5">
                     <span className="font-semibold text-white text-xs truncate">
@@ -188,3 +182,5 @@ export default function Header({
     </header>
   );
 }
+
+export default memo(Header);

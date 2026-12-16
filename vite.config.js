@@ -10,6 +10,27 @@ export default defineConfig({
     react(),
     babel({ presets: [reactCompilerPreset()] })
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('react-router') || id.includes('/react/') || id.includes('/react-dom/')) {
+            return 'vendor-react';
+          }
+          if (id.includes('@reduxjs/toolkit') || id.includes('react-redux')) {
+            return 'vendor-redux';
+          }
+          if (id.includes('gsap') || id.includes('swiper')) {
+            return 'vendor-motion';
+          }
+          if (id.includes('@remixicon/react')) {
+            return 'vendor-icons';
+          }
+        },
+      },
+    },
+  },
   server: {
     host: true,
     proxy: {

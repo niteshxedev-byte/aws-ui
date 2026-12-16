@@ -1,7 +1,8 @@
+import { memo } from 'react';
 import { RiPlayFill, RiMoreFill, RiArrowRightSLine } from '@remixicon/react';
 import { prefetchTrack } from '../services/api';
 
-export default function BestNewSongs({
+function BestNewSongs({
   songColumns = [],
   currentTrack,
   isPlaying,
@@ -67,7 +68,8 @@ export default function BestNewSongs({
                         src={song.cover}
                         alt={song.title}
                         className="w-full h-full object-cover"
-                        loading="eager"
+                        loading="lazy"
+                        decoding="async"
                       />
                       <div
                         className={`absolute inset-0 bg-black/40 flex items-center justify-center transition-opacity ${
@@ -128,3 +130,5 @@ export default function BestNewSongs({
     </section>
   );
 }
+
+export default memo(BestNewSongs);

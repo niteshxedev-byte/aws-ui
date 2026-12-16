@@ -177,6 +177,24 @@ const homeFeedPromiseCache = new Map();
 const albumPromiseCache = new Map();
 const prefetchedTracksSet = new Set();
 
+function setBoundedMap(map, key, value, maxSize) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  if (map.size > maxSize) {
+    const oldestKey = map.keys().next().value;
+    map.delete(oldestKey);
+  }
+}
+
+function addBoundedSet(set, value, maxSize) {
+  if (set.has(value)) return;
+  set.add(value);
+  if (set.size > maxSize) {
+    const oldestVal = set.values().next().value;
+    set.delete(oldestVal);
+  }
+}
+
 export function fetchHomeFeed(page = 1) {
   const pageNum = Math.max(1, Number(page) || 1);
   if (homeFeedPromiseCache.has(pageNum)) {
@@ -195,7 +213,7 @@ export function fetchHomeFeed(page = 1) {
       return { page: pageNum, quickPicks: [], sections: [], hasMore: false };
     });
 
-  homeFeedPromiseCache.set(pageNum, promise);
+  setBoundedMap(homeFeedPromiseCache, pageNum, promise, 20);
   return promise;
 }
 
@@ -205,11 +223,11 @@ export function prefetchHomeFeed(page) {
   fetchHomeFeed(pageNum);
 }
 
-export async function fetchRecommendations(limit = 36, refresh = false) {
+export async function fetchRecommendations(limit = 36, refresh = false, options = {}) {
   try {
     const res = await fetch(
       `${API_BASE}/music/recommendations?limit=${encodeURIComponent(limit)}${refresh ? '&refresh=true' : ''}`,
-      { headers: getAuthHeaders() }
+      { headers: getAuthHeaders(), signal: options?.signal }
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
@@ -219,14 +237,16 @@ export async function fetchRecommendations(limit = 36, refresh = false) {
       isColdStart: Boolean(data?.isColdStart),
     };
   } catch (err) {
-    console.warn('[API] fetchRecommendations error:', err.message);
+    if (err?.name !== 'AbortError') {
+      console.warn('[API] fetchRecommendations error:', err.message);
+    }
     return { recommendations: [], signals: null, isColdStart: true };
   }
 }
 
 export function prefetchTrack(videoId) {
   if (!videoId || prefetchedTracksSet.has(videoId)) return;
-  prefetchedTracksSet.add(videoId);
+  addBoundedSet(prefetchedTracksSet, videoId, 120);
   fetch(`${API_BASE}/music/prefetch/${encodeURIComponent(videoId)}`).catch(() => {
     prefetchedTracksSet.delete(videoId);
   });
@@ -245,23 +265,29 @@ export async function fetchUpNext(videoId) {
   }
 }
 
-export async function searchTracks(query) {
+export async function searchTracks(query, options = {}) {
   if (!query) return [];
   try {
-    const res = await fetch(`${API_BASE}/music/search?q=${encodeURIComponent(query)}`);
+    const res = await fetch(`${API_BASE}/music/search?q=${encodeURIComponent(query)}`, {
+      signal: options?.signal,
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     return json.songs || json.results || [];
   } catch (err) {
-    console.warn('[API] searchTracks error:', err.message);
+    if (err?.name !== 'AbortError') {
+      console.warn('[API] searchTracks error:', err.message);
+    }
     return [];
   }
 }
 
-export async function searchMusic(query) {
+export async function searchMusic(query, options = {}) {
   if (!query) return { songs: [], artists: [], albums: [], top: null };
   try {
-    const res = await fetch(`${API_BASE}/music/search?q=${encodeURIComponent(query)}`);
+    const res = await fetch(`${API_BASE}/music/search?q=${encodeURIComponent(query)}`, {
+      signal: options?.signal,
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     return {
@@ -271,20 +297,26 @@ export async function searchMusic(query) {
       top: json.top || null,
     };
   } catch (err) {
-    console.warn('[API] searchMusic error:', err.message);
+    if (err?.name !== 'AbortError') {
+      console.warn('[API] searchMusic error:', err.message);
+    }
     return { songs: [], artists: [], albums: [], top: null };
   }
 }
 
-export async function fetchArtistDetails(artistId) {
+export async function fetchArtistDetails(artistId, options = {}) {
   if (!artistId) return null;
   try {
-    const res = await fetch(`${API_BASE}/music/artist/${encodeURIComponent(artistId)}`);
+    const res = await fetch(`${API_BASE}/music/artist/${encodeURIComponent(artistId)}`, {
+      signal: options?.signal,
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     return json.data || null;
   } catch (err) {
-    console.warn('[API] fetchArtistDetails error:', err.message);
+    if (err?.name !== 'AbortError') {
+      console.warn('[API] fetchArtistDetails error:', err.message);
+    }
     return null;
   }
 }
@@ -307,7 +339,7 @@ export function fetchAlbumDetails(albumId) {
       return null;
     });
 
-  albumPromiseCache.set(albumId, promise);
+  setBoundedMap(albumPromiseCache, albumId, promise, 40);
   return promise;
 }
 
@@ -725,22 +757,23 @@ export function createPartySocket(code, token, onMessage, onOpen, onClose) {
   const wsUrl = `${wsBase}/ws/parties/${encodeURIComponent(code)}${tokenQuery}`;
   const protocols = token ? ['bitchord.v1', `bitchord.token.${token}`] : ['bitchord.v1'];
 
-  let ws = null;
+  let activeWs = null;
   let hasOpened = false;
+  let closedByClient = false;
 
   try {
-    ws = new WebSocket(wsUrl, protocols);
+    activeWs = new WebSocket(wsUrl, protocols);
   } catch {
     onClose?.();
     return null;
   }
 
-  ws.onopen = () => {
+  const handleOpen = () => {
     hasOpened = true;
     onOpen?.();
   };
 
-  ws.onmessage = (event) => {
+  const handleMessage = (event) => {
     try {
       const data = JSON.parse(event.data);
       onMessage?.(data);
@@ -749,32 +782,60 @@ export function createPartySocket(code, token, onMessage, onOpen, onClose) {
     }
   };
 
-  ws.onerror = () => {
+  const handleClose = () => {
+    if (!closedByClient) {
+      onClose?.();
+    }
+  };
+
+  activeWs.onopen = handleOpen;
+  activeWs.onmessage = handleMessage;
+  activeWs.onerror = () => {
     // If the proxy failed to connect and we are on a LAN IP (not port 5000), try fallback directly to port 5000
-    if (!hasOpened && typeof window !== 'undefined' && window.location.port !== '5000') {
+    if (!hasOpened && !closedByClient && typeof window !== 'undefined' && window.location.port !== '5000') {
       const directProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const directUrl = `${directProto}//${window.location.hostname}:5000/ws/parties/${encodeURIComponent(code)}${tokenQuery}`;
       try {
         const fallbackWs = new WebSocket(directUrl, protocols);
-        fallbackWs.onopen = () => {
-          hasOpened = true;
-          onOpen?.();
-        };
-        fallbackWs.onmessage = ws.onmessage;
-        fallbackWs.onerror = () => onClose?.();
-        fallbackWs.onclose = () => onClose?.();
-        return fallbackWs;
+        activeWs = fallbackWs;
+        fallbackWs.onopen = handleOpen;
+        fallbackWs.onmessage = handleMessage;
+        fallbackWs.onerror = handleClose;
+        fallbackWs.onclose = handleClose;
+        return;
       } catch {
-        onClose?.();
+        handleClose();
       }
     }
   };
 
-  ws.onclose = () => {
-    onClose?.();
-  };
+  activeWs.onclose = handleClose;
 
-  return ws;
+  return {
+    get readyState() {
+      return activeWs ? activeWs.readyState : WebSocket.CLOSED;
+    },
+    send(data) {
+      if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+        activeWs.send(data);
+      }
+    },
+    close(codeArg, reasonArg) {
+      closedByClient = true;
+      if (activeWs) {
+        activeWs.onopen = null;
+        activeWs.onmessage = null;
+        activeWs.onerror = null;
+        activeWs.onclose = null;
+        try {
+          activeWs.close(codeArg, reasonArg);
+        } catch {
+          // ignore
+        }
+        activeWs = null;
+      }
+    },
+  };
 }
 
 export function getDeviceLabel() {

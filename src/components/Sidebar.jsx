@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import gsap from 'gsap';
 import {
   RiSearchLine,
@@ -44,7 +44,7 @@ const SIDEBAR_WIDTH = 260;
 
 const APP_NAME = import.meta.env.VITE_APP_TITLE || 'SoundWave';
 
-export default function Sidebar({
+function Sidebar({
   isOpen = true,
   onToggle,
   activeNav,
@@ -112,9 +112,8 @@ export default function Sidebar({
           paddingLeft: 0,
           paddingRight: 0,
           borderRightWidth: 0,
-          duration: 0.3,
+          duration: 0.28,
           ease: 'power3.inOut',
-          onUpdate: () => onResizeRef.current?.(),
         }, '-=0.05');
     } else {
       // Smooth Expand on desktop: Animate sidebar width open to SIDEBAR_WIDTH (260px)
@@ -129,9 +128,8 @@ export default function Sidebar({
           width: SIDEBAR_WIDTH,
           paddingLeft: 16,
           paddingRight: 16,
-          duration: 0.32,
+          duration: 0.3,
           ease: 'power3.out',
-          onUpdate: () => onResizeRef.current?.(),
         })
         .fromTo(contentRef.current,
           { opacity: 0, x: -12 },
@@ -258,3 +256,5 @@ export default function Sidebar({
     </>
   );
 }
+
+export default memo(Sidebar);

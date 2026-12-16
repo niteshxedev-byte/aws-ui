@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { memo, useState, useEffect, useRef } from 'react';
 import {
   RiSearchLine,
   RiCloseLine,
@@ -15,7 +15,7 @@ import { searchMusic } from '../services/api';
  * 3. Instant Song Playback with live stream.
  * 4. Filter tabs: All, Artists, Songs.
  */
-export default function SearchOverlay({
+function SearchOverlay({
   isOpen,
   onClose,
   onPlaySong,
@@ -31,11 +31,12 @@ export default function SearchOverlay({
   const [activeTab, setActiveTab] = useState('All'); // 'All' | 'Artists' | 'Albums' | 'Songs'
   const [isSearching, setIsSearching] = useState(false);
   const inputRef = useRef(null);
+  const searchAbortRef = useRef(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 100);
-    }
+    if (!isOpen) return;
+    const focusTimer = setTimeout(() => inputRef.current?.focus(), 100);
+    return () => clearTimeout(focusTimer);
   }, [isOpen]);
 
   useEffect(() => {
@@ -44,19 +45,30 @@ export default function SearchOverlay({
       return;
     }
 
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
     const timer = setTimeout(async () => {
       setIsSearching(true);
-      const res = await searchMusic(trimmed);
+      const res = await searchMusic(trimmed, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setSongs(res.songs || []);
       setArtists(res.artists || []);
       setAlbums(res.albums || []);
       setIsSearching(false);
     }, 320);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [query]);
 
   const handleClose = () => {
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+      searchAbortRef.current = null;
+    }
     setQuery('');
     setSongs([]);
     setArtists([]);
@@ -236,7 +248,7 @@ export default function SearchOverlay({
                     Songs
                   </h3>
                   <div className="space-y-1">
-                    {songs.map((song) => {
+                    {songs.slice(0, 25).map((song) => {
                       const isCurrent =
                         currentTrack?.id === song.id || currentTrack?.videoId === song.videoId;
                       return (
@@ -256,6 +268,8 @@ export default function SearchOverlay({
                               <img
                                 src={song.cover}
                                 alt={song.title}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover"
                                 onError={(e) => {
                                   const vid = song.videoId || (song.id && !song.id.startsWith('song-') ? song.id : null);
@@ -323,3 +337,5 @@ export default function SearchOverlay({
     </div>
   );
 }
+
+export default memo(SearchOverlay);

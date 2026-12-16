@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { getPlayerTheme, DEFAULT_PLAYER_THEME_ID } from '../themes/playerThemes';
 import { sanitizeCssColor, sanitizeMediaUrl } from '../utils/player';
 
@@ -7,7 +7,7 @@ import { sanitizeCssColor, sanitizeMediaUrl } from '../utils/player';
  * Renders album artwork, dynamic palette gradients, directional scrims,
  * and subtle anti-banding grain driven by the active ytm-rs theme.
  */
-export default function MeshBackdrop({
+function MeshBackdrop({
   artworkUrl,
   fallbackUrl,
   palette = [],
@@ -64,32 +64,37 @@ export default function MeshBackdrop({
         />
       )}
 
-      {/* 2. Album Artwork Layer with theme-driven CSS filter tokens */}
+      {/* 2. Downscaled Album Artwork Layer (75% lower GPU fill-rate than full-viewport blur) */}
       {activeSrc && (
-        <img
-          key={activeSrc}
-          src={activeSrc}
-          alt=""
-          onLoad={() => setLoadedSrc(activeSrc)}
-          onError={() => {
-            if (safeArtwork && activeSrc === safeArtwork) {
-              setFailedArtwork(safeArtwork);
-            }
-          }}
-          style={{
-            filter:
-              'blur(var(--backdrop-blur, 48px)) brightness(var(--backdrop-brightness, 0.72)) saturate(var(--backdrop-saturate, 1.35))',
-          }}
-          className={`absolute inset-0 w-full h-full object-cover transition-all duration-1000 ease-out transform-gpu motion-reduce:transition-none motion-reduce:scale-100 ${
+        <div
+          className={`absolute inset-0 flex items-center justify-center overflow-hidden transition-[opacity,transform] duration-1000 ease-out transform-gpu motion-reduce:transition-none motion-reduce:scale-100 ${
             isPlaying ? 'scale-110' : 'scale-100'
           } ${isLoaded ? (variant === 'frosted-glass' ? 'opacity-100' : 'opacity-80') : 'opacity-45'}`}
-        />
+        >
+          <img
+            key={activeSrc}
+            src={activeSrc}
+            alt=""
+            decoding="async"
+            onLoad={() => setLoadedSrc(activeSrc)}
+            onError={() => {
+              if (safeArtwork && activeSrc === safeArtwork) {
+                setFailedArtwork(safeArtwork);
+              }
+            }}
+            style={{
+              filter:
+                'blur(clamp(12px, calc(var(--backdrop-blur, 48px) * 0.4), 26px)) brightness(var(--backdrop-brightness, 0.72)) saturate(var(--backdrop-saturate, 1.35))',
+            }}
+            className="w-1/2 h-1/2 object-cover scale-[2.25] transform-gpu"
+          />
+        </div>
       )}
 
       {/* 2b. Classic SoundWave Frosted Glass Diffusion & Specular Sheen */}
       {variant === 'frosted-glass' && (
         <>
-          <div className="absolute inset-0 bg-black/28 backdrop-blur-md sm:backdrop-blur-lg" />
+          <div className="absolute inset-0 bg-black/32" />
           <div className="absolute inset-0 bg-gradient-to-b from-white/[0.10] via-transparent to-black/48" />
         </>
       )}
@@ -97,14 +102,18 @@ export default function MeshBackdrop({
       {/* 3. Theme-matched Directional / Vignette Scrim for WCAG text contrast */}
       <div className="absolute inset-0" style={{ background: scrimGradient }} />
 
-      {/* 4. Subtle Anti-banding Grain Texture */}
+      {/* 4. Lightweight Anti-banding Texture (avoids expensive SVG feTurbulence filter) */}
       <div
-        className="absolute inset-0 pointer-events-none mix-blend-overlay"
+        className="absolute inset-0 pointer-events-none"
         style={{
-          opacity: grainOpacity,
-          backgroundImage: `url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E")`,
+          opacity: Math.min(grainOpacity, 0.08),
+          backgroundImage:
+            'radial-gradient(rgba(255,255,255,0.28) 0.5px, transparent 0.5px)',
+          backgroundSize: '3px 3px',
         }}
       />
     </div>
   );
 }
+
+export default memo(MeshBackdrop);

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { memo, useState, useRef, useEffect, useMemo } from 'react';
 import {
   RiHeartLine,
   RiHeartFill,
@@ -17,15 +17,101 @@ import {
   RiSpeakerLine,
   RiCheckLine,
 } from '@remixicon/react';
+import { usePlaybackTime } from '../utils/playbackTime';
 
-export default function PlayerBar({
+const MobileTimeBadge = memo(function MobileTimeBadge({ formatTime }) {
+  const currentTime = usePlaybackTime();
+  return (
+    <span className="md:hidden font-mono text-[#6E6E73] text-[10px] shrink-0">
+      · {formatTime(currentTime)}
+    </span>
+  );
+});
+
+const MobileScrubber = memo(function MobileScrubber({ duration, onSeek }) {
+  const currentTime = usePlaybackTime();
+  const ratio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+
+  return (
+    <div className="group md:hidden top-0 z-20 absolute inset-x-0 flex items-center -mt-1.5 h-3 cursor-pointer">
+      {/* Track Line */}
+      <div className="relative bg-[#262629] w-full h-1 group-hover:h-1.5 overflow-hidden transition-[height] duration-150">
+        <div
+          className="bg-gradient-to-r from-[#FA2D48] to-[#FF4560] w-full h-full origin-left will-change-transform"
+          style={{ transform: `scaleX(${ratio})` }}
+        />
+      </div>
+
+      {/* Scrubber Knob on Hover / Touch */}
+      <div
+        className="absolute bg-white opacity-0 group-hover:opacity-100 shadow-md rounded-full w-2.5 h-2.5 transition-opacity -translate-x-1/2 pointer-events-none"
+        style={{ left: `${ratio * 100}%` }}
+      />
+
+      {/* Hidden Range Input for Live Scrubbing */}
+      <input
+        type="range"
+        min="0"
+        max={duration || 100}
+        value={currentTime}
+        onChange={onSeek}
+        aria-label="Seek track timeline"
+        className="z-30 absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+      />
+    </div>
+  );
+});
+
+const DesktopScrubber = memo(function DesktopScrubber({ duration, onSeek, formatTime }) {
+  const currentTime = usePlaybackTime();
+  const ratio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+
+  return (
+    <div className="flex items-center space-x-3 w-full font-mono text-[#8E8E93] text-[11px]">
+      <span className="w-8 tabular-nums text-right shrink-0">{formatTime(currentTime)}</span>
+
+      {/* Progress Track */}
+      <div className="group relative flex flex-1 items-center h-3 cursor-pointer">
+        {/* Background Track */}
+        <div className="absolute inset-x-0 bg-[#333336] rounded-full h-1 group-hover:h-1.5 overflow-hidden transition-[height] duration-150">
+          {/* Active Played Fill with Red Gradient */}
+          <div
+            className="bg-gradient-to-r from-[#FA2D48] to-[#FF4560] rounded-full w-full h-full origin-left"
+            style={{ transform: `scaleX(${ratio})` }}
+          />
+        </div>
+
+        {/* Scrubber thumb circle on hover */}
+        <div
+          className="absolute bg-white opacity-0 group-hover:opacity-100 shadow-md rounded-full w-2.5 h-2.5 transition-opacity -translate-x-1/2 pointer-events-none"
+          style={{ left: `${ratio * 100}%` }}
+        />
+
+        {/* Range Input for live scrubbing */}
+        <input
+          type="range"
+          min="0"
+          max={duration || 100}
+          value={currentTime}
+          onChange={onSeek}
+          className="absolute inset-0 opacity-0 w-full cursor-pointer"
+        />
+      </div>
+
+      <span className="w-8 tabular-nums text-[#6E6E73] text-left shrink-0">
+        -{formatTime(Math.max(0, duration - currentTime))}
+      </span>
+    </div>
+  );
+});
+
+function PlayerBar({
   currentTrack,
   isPlaying,
   isFavorited,
   isShuffle,
   isRepeat,
   showQueue,
-  currentTime,
   duration,
   volume,
   isMuted,
@@ -60,39 +146,17 @@ export default function PlayerBar({
   }, [showDevices]);
 
   const isRemotePlayback = Boolean(activeDeviceId && myDeviceId && activeDeviceId !== myDeviceId);
-  const activeDeviceObj = accountDevices.find((d) => d.deviceId === activeDeviceId);
+  const activeDeviceObj = useMemo(
+    () => accountDevices.find((d) => d.deviceId === activeDeviceId),
+    [accountDevices, activeDeviceId]
+  );
   return (
     <footer
       id="full-music-bar"
       className="bottom-0 z-[55] fixed inset-x-0 flex justify-between items-center bg-[#141416] shadow-[0_-8px_32px_rgba(0,0,0,0.85)] px-3 sm:px-6 md:px-8 border-[#262629] border-t h-[72px] sm:h-[80px] md:h-[88px] select-none"
     >
       {/* Mobile & Compact Interactive Scrubbable Audio Timeline across footer top */}
-      <div className="group md:hidden top-0 z-20 absolute inset-x-0 flex items-center -mt-1.5 h-3 cursor-pointer">
-        {/* Track Line */}
-        <div className="relative bg-[#262629] w-full h-1 group-hover:h-1.5 overflow-hidden transition-all duration-150">
-          <div
-            className="bg-gradient-to-r from-[#FA2D48] to-[#FF4560] h-full transition-[width] duration-100 ease-linear"
-            style={{ width: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
-          />
-        </div>
-
-        {/* Scrubber Knob on Hover / Touch */}
-        <div
-          className="absolute bg-white opacity-0 group-hover:opacity-100 shadow-md rounded-full w-2.5 h-2.5 transition-opacity -translate-x-1/2 pointer-events-none"
-          style={{ left: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
-        />
-
-        {/* Hidden Range Input for Live Scrubbing */}
-        <input
-          type="range"
-          min="0"
-          max={duration || 100}
-          value={currentTime}
-          onChange={onSeek}
-          aria-label="Seek track timeline"
-          className="z-30 absolute inset-0 opacity-0 w-full h-full cursor-pointer"
-        />
-      </div>
+      <MobileScrubber duration={duration} onSeek={onSeek} />
 
       {/* LEFT ZONE: Album Art, Title, Artist, Explicit, Heart, Animated Equalizer */}
       <div className="flex md:flex-initial flex-1 items-center space-x-2.5 sm:space-x-3 min-w-0 md:min-w-[180px] lg:min-w-[240px] md:max-w-[30%] lg:max-w-[32%]">
@@ -140,9 +204,7 @@ export default function PlayerBar({
           </div>
           <div className="block flex items-center space-x-1.5 text-[#8E8E93] text-[11px] hover:text-[#D1D1D6] sm:text-xs truncate whitespace-nowrap cursor-pointer">
             <span className="truncate">{currentTrack.artist}</span>
-            <span className="md:hidden font-mono text-[#6E6E73] text-[10px] shrink-0">
-              · {formatTime(currentTime)}
-            </span>
+            <MobileTimeBadge formatTime={formatTime} />
           </div>
         </div>
         </>
@@ -309,41 +371,7 @@ export default function PlayerBar({
         </div>
 
         {/* Interactive Scrubbable Audio Timeline */}
-        <div className="flex items-center space-x-3 w-full font-mono text-[#8E8E93] text-[11px]">
-          <span className="w-8 tabular-nums text-right shrink-0">{formatTime(currentTime)}</span>
-
-          {/* Progress Track */}
-          <div className="group relative flex flex-1 items-center h-3 cursor-pointer">
-            {/* Background Track */}
-            <div className="absolute inset-x-0 bg-[#333336] rounded-full h-1 group-hover:h-1.5 overflow-hidden transition-all duration-150">
-              {/* Active Played Fill with Red Gradient */}
-              <div
-                className="bg-gradient-to-r from-[#FA2D48] to-[#FF4560] rounded-full h-full"
-                style={{ width: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
-              />
-            </div>
-
-            {/* Scrubber thumb circle on hover */}
-            <div
-              className="absolute bg-white opacity-0 group-hover:opacity-100 shadow-md rounded-full w-2.5 h-2.5 transition-opacity -translate-x-1/2 pointer-events-none"
-              style={{ left: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
-            />
-
-            {/* Range Input for live scrubbing */}
-            <input
-              type="range"
-              min="0"
-              max={duration || 100}
-              value={currentTime}
-              onChange={onSeek}
-              className="absolute inset-0 opacity-0 w-full cursor-pointer"
-            />
-          </div>
-
-          <span className="w-8 tabular-nums text-[#6E6E73] text-left shrink-0">
-            -{formatTime(Math.max(0, duration - currentTime))}
-          </span>
-        </div>
+        <DesktopScrubber duration={duration} onSeek={onSeek} formatTime={formatTime} />
       </div>
 
       {/* RIGHT ZONE: Lyrics, Queue, Volume Slider */}
@@ -483,3 +511,5 @@ export default function PlayerBar({
     </footer>
   );
 }
+
+export default memo(PlayerBar);

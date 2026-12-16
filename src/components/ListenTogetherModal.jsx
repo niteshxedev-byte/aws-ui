@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { memo, useState, useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   RiCloseLine,
@@ -13,7 +13,7 @@ import {
   RiUser3Line,
 } from '@remixicon/react';
 
-export default function ListenTogetherModal({
+function ListenTogetherModal({
   isOpen,
   onClose,
   partyState,
@@ -32,6 +32,13 @@ export default function ListenTogetherModal({
   const [copied, setCopied] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Pre-fill party code when opened via /party/:code URL
   useEffect(() => {
@@ -53,7 +60,8 @@ export default function ListenTogetherModal({
   const handleCopyCode = (code) => {
     navigator.clipboard.writeText(code);
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
   };
 
   const handleCreate = async () => {
@@ -341,4 +349,6 @@ export default function ListenTogetherModal({
     </div>
   );
 }
+
+export default memo(ListenTogetherModal);
 

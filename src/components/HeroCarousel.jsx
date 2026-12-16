@@ -1,8 +1,44 @@
+import { memo, useEffect, useRef } from 'react';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Mousewheel, FreeMode, Autoplay } from 'swiper/modules';
 import { RiPlayFill } from '@remixicon/react';
 
-export default function HeroCarousel({ items = [], onPlayTrack, isLoading = false }) {
+function HeroCarousel({ items = [], onPlayTrack, isLoading = false }) {
+  const containerRef = useRef(null);
+  const swiperRef = useRef(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateAutoplay = (isVisible) => {
+      const swiper = swiperRef.current;
+      if (!swiper?.autoplay) return;
+      if (isVisible && document.visibilityState === 'visible') {
+        swiper.autoplay.start();
+      } else {
+        swiper.autoplay.stop();
+      }
+    };
+
+    let inView = true;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        inView = entry.isIntersecting;
+        updateAutoplay(inView);
+      },
+      { threshold: 0.1 }
+    );
+    observer.observe(el);
+
+    const handleVisibility = () => updateAutoplay(inView);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [items.length, isLoading]);
   if (isLoading || !items.length) {
     return (
       <section
@@ -29,11 +65,15 @@ export default function HeroCarousel({ items = [], onPlayTrack, isLoading = fals
 
   return (
     <section
+      ref={containerRef}
       data-scroll
       data-lenis-prevent
       className="select-none anim-fade-in hero-swiper-container"
     >
       <Swiper
+        onSwiper={(swiper) => {
+          swiperRef.current = swiper;
+        }}
         modules={[Mousewheel, FreeMode, Autoplay]}
         spaceBetween={16}
         slidesPerView={1.2}
@@ -68,7 +108,7 @@ export default function HeroCarousel({ items = [], onPlayTrack, isLoading = fals
         speed={600}
         className="w-full"
       >
-        {items.map((item) => (
+        {items.map((item, idx) => (
           <SwiperSlide key={item.id} className="w-full">
             <div
               onClick={() => onPlayTrack(item)}
@@ -97,7 +137,8 @@ export default function HeroCarousel({ items = [], onPlayTrack, isLoading = fals
                   src={item.bgImage || item.cover}
                   alt={item.title}
                   className="w-full h-full object-center object-cover group-hover:scale-[1.025] transition-transform duration-500 ease-out"
-                  loading="eager"
+                  loading={idx < 3 ? 'eager' : 'lazy'}
+                  decoding="async"
                   onError={(e) => {
                     const vid = item.videoId || item.id;
                     if (vid) {
@@ -114,7 +155,7 @@ export default function HeroCarousel({ items = [], onPlayTrack, isLoading = fals
 
                   {/* Subtle Play Button (revealed on hover) */}
                   <div
-                    className="flex justify-center items-center bg-[#FA2D48] opacity-0 group-hover:opacity-100 shadow-lg ml-2 rounded-full w-10 h-10 text-white scale-90 group-hover:scale-100 transition-all duration-200 transform shrink-0"
+                    className="flex justify-center items-center bg-[#FA2D48] opacity-0 group-hover:opacity-100 shadow-lg ml-2 rounded-full w-10 h-10 text-white scale-90 group-hover:scale-100 transition-[opacity,transform] duration-200 transform shrink-0"
                     title="Play"
                   >
                     <RiPlayFill className="ml-0.5 w-5 h-5 text-white" />
@@ -128,3 +169,5 @@ export default function HeroCarousel({ items = [], onPlayTrack, isLoading = fals
     </section>
   );
 }
+
+export default memo(HeroCarousel);

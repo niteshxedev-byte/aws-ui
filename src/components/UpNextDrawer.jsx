@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   RiCloseLine,
   RiDeleteBinLine,
@@ -12,7 +13,7 @@ import {
  * 3. Quick Actions: Play now, remove track (✕), clear queue.
  * 4. AutoPlay / Recommended radio tracks based on current playback.
  */
-export default function UpNextDrawer({
+function UpNextDrawer({
   isOpen,
   onClose,
   currentTrack,
@@ -27,7 +28,7 @@ export default function UpNextDrawer({
   return (
     <aside
       aria-label="Up Next Queue"
-      className="fixed top-0 right-0 bottom-0 z-40 w-full sm:w-96 bg-[#161618]/95 backdrop-blur-2xl border-l border-white/10 shadow-2xl flex flex-col select-none animate-slide-left"
+      className="fixed top-0 right-0 bottom-0 z-40 w-full sm:w-96 bg-[#161618]/98 border-l border-white/10 shadow-2xl flex flex-col select-none animate-slide-left"
     >
       {/* Header */}
       <header className="flex items-center justify-between px-5 py-4 border-b border-white/10 bg-[#121214]/60">
@@ -194,3 +195,5 @@ export default function UpNextDrawer({
     </aside>
   );
 }
+
+export default memo(UpNextDrawer);
