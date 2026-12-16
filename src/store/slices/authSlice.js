@@ -17,7 +17,10 @@ export const authSlice = createSlice({
   initialState,
   reducers: {
     setCredentials: (state, action) => {
-      const { token, user } = action.payload;
+      const { token, user } = action.payload || {};
+      if (typeof token !== 'string' || !token.trim() || !user || typeof user !== 'object') {
+        return;
+      }
       state.token = token;
       state.user = user;
       state.isAuthenticated = true;
@@ -32,15 +35,18 @@ export const authSlice = createSlice({
     },
     openAuthModal: (state, action) => {
       state.isAuthModalOpen = true;
-      if (action.payload?.mode) {
-        state.authModalMode = action.payload.mode;
+      const mode = action.payload?.mode;
+      if (mode === 'signin' || mode === 'signup') {
+        state.authModalMode = mode;
       }
     },
     closeAuthModal: (state) => {
       state.isAuthModalOpen = false;
     },
     setAuthModalMode: (state, action) => {
-      state.authModalMode = action.payload;
+      if (action.payload === 'signin' || action.payload === 'signup') {
+        state.authModalMode = action.payload;
+      }
     },
   },
 });

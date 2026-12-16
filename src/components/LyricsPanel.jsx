@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import gsap from 'gsap';
 import { RiFocus3Line } from '@remixicon/react';
+import { getPlayerTheme, DEFAULT_PLAYER_THEME_ID } from '../themes/playerThemes';
+import { prefersReducedMotion } from '../utils/player';
 
 // -----------------------------------------------------------------------------
 // Tuning Constants
@@ -35,9 +37,49 @@ const DEPTH_OF_FIELD_TIERS = {
 };
 
 const WORD_SWEEP_GRADIENT =
-  'linear-gradient(to right, #FFFFFF 0%, #FFFFFF calc(var(--word-pct, 0%) - ' +
+  'linear-gradient(to right, var(--lyric-sweep, #FFFFFF) 0%, var(--lyric-sweep, #FFFFFF) calc(var(--word-pct, 0%) - ' +
   WORD_SWEEP_SOFT_EDGE_PERCENT +
-  '%), rgba(255, 255, 255, 0.36) var(--word-pct, 0%), rgba(255, 255, 255, 0.36) 100%)';
+  '%), var(--lyric-upcoming, rgba(255, 255, 255, 0.36)) var(--word-pct, 0%), var(--lyric-upcoming, rgba(255, 255, 255, 0.36)) 100%)';
+
+function getLineVisualStyle(relativeIndex, isHovered, lyricsConfig) {
+  const useDof = lyricsConfig?.useDepthOfFieldBlur ?? true;
+  const activeScale = lyricsConfig?.activeScale ?? 1.15;
+
+  if (relativeIndex === 0) {
+    return {
+      blur: 'blur(0px)',
+      scale: `scale(${activeScale})`,
+      opacity: 1,
+    };
+  }
+
+  if (useDof) {
+    const depthTier = getDepthOfFieldTier(relativeIndex);
+    const tier = DEPTH_OF_FIELD_TIERS[depthTier];
+    return {
+      blur: isHovered ? 'blur(0px)' : tier.blur,
+      scale: tier.scale,
+      opacity: isHovered ? 0.9 : tier.opacity,
+    };
+  }
+
+  // Crisp ytm-rs / Material 3 / Spicy / Burn / Expressive / reCover stepped opacity without blur
+  const distance = Math.abs(relativeIndex);
+  const isAbove = relativeIndex < 0;
+  const stepped = lyricsConfig?.steppedOpacity || {
+    past: [0.42, 0.28, 0.18],
+    upcoming: [0.56, 0.42, 0.30],
+  };
+  const palette = isAbove ? stepped.past : stepped.upcoming;
+  const baseOpacity =
+    distance === 1 ? palette[0] : distance === 2 ? palette[1] : palette[2];
+
+  return {
+    blur: 'blur(0px)',
+    scale: 'scale(1)',
+    opacity: isHovered ? 0.92 : baseOpacity,
+  };
+}
 
 // -----------------------------------------------------------------------------
 // Helper Functions
@@ -125,17 +167,22 @@ function resolveSeekedLineIndex(lyrics, currentLineIndex, projectedTime) {
 function buildLineWords(line, nextLine) {
   if (!line || !line.text) return [];
 
+  const fallbackLineStart = Number.isFinite(Number(line.time)) ? Number(line.time) : 0;
+
   if (Array.isArray(line.words) && line.words.length > 0) {
     return line.words.map((wordEntry, wordIndex) => {
-      const wordStartTime = Number(wordEntry.start ?? wordEntry.time ?? line.time);
+      const rawStart = Number(wordEntry.start ?? wordEntry.time);
+      const wordStartTime = Number.isFinite(rawStart) ? rawStart : fallbackLineStart;
       const nextWord = line.words[wordIndex + 1];
-      const nextWordStartTime = nextWord
-        ? Number(nextWord.start ?? nextWord.time)
+      const rawNextStart = nextWord ? Number(nextWord.start ?? nextWord.time) : NaN;
+      const nextWordStartTime = Number.isFinite(rawNextStart)
+        ? rawNextStart
         : wordStartTime + WORD_FALLBACK_DURATION_SEC;
 
+      const rawEnd = Number(wordEntry.end);
       const wordEndTime = Math.max(
         wordStartTime + WORD_MIN_DURATION_SEC,
-        Number(wordEntry.end ?? nextWordStartTime),
+        Number.isFinite(rawEnd) ? rawEnd : nextWordStartTime,
       );
 
       return {
@@ -149,8 +196,11 @@ function buildLineWords(line, nextLine) {
   const tokens = line.text.trim().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return [];
 
-  const lineStartTime = Number(line.time) || 0;
-  const nextLineTimeGap = nextLine ? Number(nextLine.time) - lineStartTime : LINE_FALLBACK_DURATION_SEC;
+  const lineStartTime = fallbackLineStart;
+  const rawNextLineTime = nextLine ? Number(nextLine.time) : NaN;
+  const nextLineTimeGap = Number.isFinite(rawNextLineTime)
+    ? rawNextLineTime - lineStartTime
+    : LINE_FALLBACK_DURATION_SEC;
   const lineDuration = Math.max(LINE_MIN_DURATION_SEC, nextLineTimeGap);
   const singingDuration = lineDuration - Math.min(SING_TRIM_MAX_SEC, lineDuration * SING_TRIM_RATIO);
 
@@ -179,6 +229,7 @@ export default function LyricsPanel({
   onSeek,
   songTitle = '',
   songArtist = '',
+  theme = getPlayerTheme(DEFAULT_PLAYER_THEME_ID),
 }) {
   const containerRef         = useRef(null);
   const lineRefs             = useRef({});
@@ -295,9 +346,10 @@ export default function LyricsPanel({
   const scrollToActive = useCallback((instant = false) => {
     const container = containerRef.current;
     if (!container) return;
+    const shouldSkipAnimation = instant || prefersReducedMotion();
 
     if (activeIndex < 0) {
-      if (instant) {
+      if (shouldSkipAnimation) {
         container.scrollTop = 0;
       } else {
         gsap.to(container, {
@@ -319,7 +371,7 @@ export default function LyricsPanel({
 
     const targetScrollPosition = calculateScrollPosition(viewportHeight, lineTopOffset, lineHeight);
 
-    if (instant) {
+    if (shouldSkipAnimation) {
       container.scrollTop = targetScrollPosition;
     } else {
       gsap.to(container, {
@@ -378,7 +430,7 @@ export default function LyricsPanel({
           className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full bg-white/20 hover:bg-white/30 active:scale-95 backdrop-blur-xl border border-white/25 text-white text-xs font-semibold shadow-lg transition-transform cursor-pointer"
           title="Scroll back to currently playing lyric"
         >
-          <RiFocus3Line className="w-3.5 h-3.5 text-white animate-pulse" />
+          <RiFocus3Line className="w-3.5 h-3.5 text-white animate-pulse motion-reduce:animate-none" />
           <span>Sync to Current</span>
         </button>
       </div>
@@ -397,16 +449,20 @@ export default function LyricsPanel({
             const isPastLine = lineIndex < activeIndex;
             const isHovered = hoveredIdx === lineIndex;
 
-            // Calculate the signed distance (-2, -1, 0, 1, 2, 3...)
             const relativeIndex = lineIndex - activeIndex;
-
             const isInstrumentalMarker = isInstrumentalLine(line.text);
+            const { blur: effectiveLineBlur, scale: lineScale, opacity: effectiveLineOpacity } =
+              getLineVisualStyle(relativeIndex, isHovered, theme?.lyrics);
+            const useActivePill = Boolean(theme?.lyrics?.activePill) && isActiveLine && !isInstrumentalMarker;
 
-            const depthTier = getDepthOfFieldTier(relativeIndex);
-            const { blur: lineBlur, scale: lineScale, opacity: lineOpacity } = DEPTH_OF_FIELD_TIERS[depthTier];
-
-            const effectiveLineBlur = isHovered && !isActiveLine ? 'blur(0px)' : lineBlur;
-            const effectiveLineOpacity = isHovered && !isActiveLine ? 0.9 : lineOpacity;
+            const handleActivateLine = () => {
+              const targetTime = Number(line.time);
+              if (Number.isFinite(targetTime) && targetTime >= 0) {
+                onSeek?.(targetTime);
+              }
+              isUserInteractingRef.current = false;
+              setIsUserScrolledAway(false);
+            };
 
             return (
               <div
@@ -414,10 +470,14 @@ export default function LyricsPanel({
                 ref={(element) => {
                   if (element) lineRefs.current[lineIndex] = element;
                 }}
-                onClick={() => {
-                  onSeek?.(line.time);
-                  isUserInteractingRef.current = false;
-                  setIsUserScrolledAway(false);
+                role="button"
+                tabIndex={0}
+                onClick={handleActivateLine}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleActivateLine();
+                  }
                 }}
                 onMouseEnter={() => setHoveredIdx(lineIndex)}
                 onMouseLeave={() => setHoveredIdx(null)}
@@ -426,39 +486,44 @@ export default function LyricsPanel({
                   transform: `${lineScale} translateZ(0)`,
                   opacity: effectiveLineOpacity,
                 }}
-                className={`group transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] cursor-pointer origin-left will-change-[transform,filter,opacity] ${
+                className={`group transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none cursor-pointer origin-left will-change-[transform,filter,opacity] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-2xl ${
                   isActiveLine ? 'font-bold' : 'font-medium'
-                }`}
+                } ${useActivePill ? 'px-4 py-2.5 bg-white/[0.08] border border-white/[0.10] backdrop-blur-sm' : ''}`}
               >
                 {isInstrumentalMarker ? (
                   <div className="flex items-center space-x-2.5 py-4">
                     <span
-                      className={`inline-block rounded-full w-3 h-3 bg-white transition-all duration-300 ${
+                      className={`inline-block rounded-full w-3 h-3 bg-[var(--lyric-active,#FFFFFF)] transition-all duration-300 motion-reduce:animate-none ${
                         isActiveLine
-                          ? 'animate-bounce shadow-[0_0_12px_rgba(255,255,255,0.8)] opacity-100'
+                          ? 'animate-bounce shadow-[0_0_12px_var(--lyric-glow,rgba(255,255,255,0.8))] opacity-100'
                           : 'opacity-30 scale-90'
                       }`}
                       style={{ animationDuration: '1.5s' }}
                     />
                     <span
-                      className={`inline-block rounded-full w-3 h-3 bg-white transition-all duration-300 ${
+                      className={`inline-block rounded-full w-3 h-3 bg-[var(--lyric-active,#FFFFFF)] transition-all duration-300 ${
                         isActiveLine
-                          ? 'shadow-[0_0_12px_rgba(255,255,255,0.8)] opacity-100'
+                          ? 'shadow-[0_0_12px_var(--lyric-glow,rgba(255,255,255,0.8))] opacity-100'
                           : 'opacity-30 scale-100'
                       }`}
                       style={{ animationDuration: '1.2s', animationDelay: '0.2s' }}
                     />
                     <span
-                      className={`inline-block rounded-full w-3 h-3 bg-white transition-all duration-300 ${
+                      className={`inline-block rounded-full w-3 h-3 bg-[var(--lyric-active,#FFFFFF)] transition-all duration-300 motion-reduce:animate-none ${
                         isActiveLine
-                          ? 'animate-bounce shadow-[0_0_12px_rgba(255,255,255,0.8)] opacity-100'
+                          ? 'animate-bounce shadow-[0_0_12px_var(--lyric-glow,rgba(255,255,255,0.8))] opacity-100'
                           : 'opacity-30 scale-90'
                       }`}
                       style={{ animationDuration: '1.2s', animationDelay: '0.4s' }}
                     />
                   </div>
                 ) : isActiveLine ? (
-                  <p className="flex flex-wrap gap-x-[0.28em] gap-y-1 text-2xl sm:text-3xl md:text-4xl lg:text-[40px] leading-snug tracking-tight select-none drop-shadow-[0_4px_28px_rgba(255,255,255,0.30)]">
+                  <p
+                    className="flex flex-wrap gap-x-[0.28em] gap-y-1 text-2xl sm:text-3xl md:text-4xl lg:text-[40px] leading-snug tracking-tight select-none"
+                    style={{
+                      filter: 'drop-shadow(0 4px 24px var(--lyric-glow, rgba(255,255,255,0.28)))',
+                    }}
+                  >
                     {activeLineWords.map((wordData, wordIndex) => (
                       <span
                         key={`${lineIndex}-word-${wordIndex}`}
@@ -478,9 +543,11 @@ export default function LyricsPanel({
                   </p>
                 ) : (
                   <p
-                    className={`text-2xl sm:text-3xl md:text-4xl lg:text-[40px] leading-snug tracking-tight select-none transition-transform duration-200 ${
-                      isPastLine ? 'text-white/45' : 'text-white/35'
-                    } ${isHovered ? 'translate-x-1' : ''}`}
+                    className="text-2xl sm:text-3xl md:text-4xl lg:text-[40px] leading-snug tracking-tight select-none transition-transform duration-200 motion-reduce:transition-none"
+                    style={{
+                      color: isPastLine ? 'var(--lyric-past, rgba(255,255,255,0.40))' : 'var(--lyric-inactive, rgba(255,255,255,0.44))',
+                      transform: isHovered ? 'translateX(4px)' : undefined,
+                    }}
                   >
                     {line.text}
                   </p>

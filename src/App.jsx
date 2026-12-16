@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useNavigate, useLocation, useParams } from 're
 import gsap from 'gsap';
 import LocomotiveScroll from 'locomotive-scroll';
 import { getTrackLyrics, getTrackPalette } from './musicData';
+import { safeDecodeURIComponent, clampFiniteNumber } from './utils/player';
 import {
   fetchExplore,
   fetchTrackLyrics,
@@ -59,7 +60,7 @@ const getNextIndex = (idx, total, shuffle) => {
 
 function ArtistRouteView({ selectedArtist, onClose, onPlaySong, onSelectAlbum, currentTrack, isPlaying }) {
   const { id } = useParams();
-  const decodedId = id ? decodeURIComponent(id) : '';
+  const decodedId = id ? safeDecodeURIComponent(id) : '';
   const meta = selectedArtist?.id === decodedId ? selectedArtist : null;
   if (!decodedId) return null;
   return (
@@ -78,7 +79,7 @@ function ArtistRouteView({ selectedArtist, onClose, onPlaySong, onSelectAlbum, c
 
 function AlbumRouteView({ selectedAlbum, onClose, onPlaySong, onSelectArtist, currentTrack, isPlaying }) {
   const { id } = useParams();
-  const decodedId = id ? decodeURIComponent(id) : '';
+  const decodedId = id ? safeDecodeURIComponent(id) : '';
   const meta = selectedAlbum?.id === decodedId ? selectedAlbum : null;
   if (!decodedId) return null;
   return (
@@ -96,7 +97,7 @@ function AlbumRouteView({ selectedAlbum, onClose, onPlaySong, onSelectArtist, cu
 
 function PlaylistRouteView({ selectedPlaylist, onClose, onPlaySong, currentTrack, isPlaying, onUpdatePlaylist }) {
   const { id } = useParams();
-  const decodedId = id ? decodeURIComponent(id) : '';
+  const decodedId = id ? safeDecodeURIComponent(id) : '';
   const [resolvedPlaylist, setResolvedPlaylist] = useState(
     selectedPlaylist && (selectedPlaylist.id === decodedId || selectedPlaylist._id === decodedId)
       ? selectedPlaylist
@@ -1018,7 +1019,9 @@ export default function App() {
   };
 
   const handleSeek = useCallback((e) => {
-    const val = Number(e.target.value);
+    const rawVal = typeof e === 'number' ? e : e?.target?.value;
+    const maxDur = Number.isFinite(duration) && duration > 0 ? duration : 36000;
+    const val = clampFiniteNumber(rawVal, 0, maxDur, 0);
     const isRemoteDevice = Boolean(activeDeviceIdRef.current && activeDeviceIdRef.current !== myDeviceId);
     setCurrentTime(val);
     if (!isRemoteDevice && audioRef.current && !isVideoModeActiveRef.current) {
@@ -1198,7 +1201,6 @@ export default function App() {
         }
       },
       () => {
-        console.log('[Party] WebSocket connected to party', code);
         if (ws.readyState === 1) {
           ws.send(JSON.stringify({ type: 'sync' }));
         }
@@ -1209,14 +1211,12 @@ export default function App() {
         }, 10000);
       },
       () => {
-        console.log('[Party] WebSocket disconnected from party', code);
         if (pingIntervalRef.current) {
           clearInterval(pingIntervalRef.current);
           pingIntervalRef.current = null;
         }
         if (!isManuallyLeftPartyRef.current && partyStateRef.current?.code === code) {
           partyReconnectTimerRef.current = setTimeout(() => {
-            console.log('[Party] Auto-reconnecting to party', code);
             connectParty(code, token);
           }, 1500);
         }

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
 import gsap from 'gsap';
 import {
   RiCloseLine,
@@ -20,12 +21,20 @@ import {
   RiVolumeMuteLine,
   RiMovieLine,
   RiMovieFill,
-  RiMusic2Line,
   RiAspectRatioLine,
-  RiLayoutGridLine,
+  RiPaletteLine,
+  RiCheckLine,
 } from '@remixicon/react';
 import MeshBackdrop from './MeshBackdrop';
 import LyricsPanel from './LyricsPanel';
+import { selectPlayerTheme, setPlayerTheme } from '../store/slices/uiSlice';
+import { PLAYER_THEME_LIST } from '../themes/playerThemes';
+import {
+  extractYouTubeVideoId,
+  getYouTubeThumbnailUrl,
+  resolveTrackCover,
+  clampFiniteNumber,
+} from '../utils/player';
 
 export default function FullScreenPlayer({
   isOpen,
@@ -53,7 +62,11 @@ export default function FullScreenPlayer({
   onVideoModeChange,
   formatTime,
 }) {
+  const dispatch = useDispatch();
+  const playerTheme = useSelector(selectPlayerTheme);
+
   const [panelMode, setPanelMode] = useState('lyrics'); // 'lyrics' | 'queue' | null
+  const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
   const [isBrowserFullScreen, setIsBrowserFullScreen] = useState(false);
   const [isVolumeHovered, setIsVolumeHovered] = useState(false);
   const [isDraggingVolume, setIsDraggingVolume] = useState(false);
@@ -79,18 +92,14 @@ export default function FullScreenPlayer({
   const ytSlotContainerRef = useRef(null);
   const videoSyncIntervalRef = useRef(null);
 
-  const trackVideoId = currentTrack?.videoId || (currentTrack?.id && !currentTrack?.id.startsWith('song-') && !currentTrack?.id.startsWith('hero-') ? currentTrack.id : null) || 'QWfHUU4tz5c';
+  const trackVideoId = extractYouTubeVideoId(currentTrack);
   const prevTrackVideoIdRef = useRef(trackVideoId);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
-  const fallbackCover = trackVideoId
-    ? `https://i.ytimg.com/vi/${trackVideoId}/hqdefault.jpg`
-    : 'https://i.ytimg.com/vi/QWfHUU4tz5c/hqdefault.jpg';
-  const displayCover = currentTrack?.cover && !currentTrack.cover.includes('cream-mw2')
-    ? currentTrack.cover
-    : fallbackCover;
+  const fallbackCover = getYouTubeThumbnailUrl(trackVideoId);
+  const displayCover = resolveTrackCover(currentTrack) || fallbackCover;
 
   // Bootstrap YouTube IFrame Player API once globally
   useEffect(() => {
@@ -214,18 +223,18 @@ export default function FullScreenPlayer({
   }, [isVideoMode, onTogglePlay]);
 
   const handleDockSeek = useCallback((e) => {
-    const val = Number(e.target.value);
+    const val = clampFiniteNumber(e?.target?.value, 0, Math.max(duration || 36000, 100), 0);
     if (isVideoMode && ytPlayerRef.current && typeof ytPlayerRef.current.seekTo === 'function') {
       try {
         ytPlayerRef.current.seekTo(val, true);
-      } catch (err) { }
+      } catch { /* ignore */ }
     }
     onSeek?.(e);
-  }, [isVideoMode, onSeek]);
+  }, [isVideoMode, duration, onSeek]);
 
   const handleDockVolumeChange = useCallback((e) => {
     e?.stopPropagation?.();
-    const val = Math.max(0, Math.min(100, Number(e.target.value)));
+    const val = clampFiniteNumber(e?.target?.value, 0, 100, volume);
     if (isVideoMode && ytPlayerRef.current) {
       try {
         if (typeof ytPlayerRef.current.setVolume === 'function') {
@@ -236,10 +245,10 @@ export default function FullScreenPlayer({
         } else if (val > 0 && typeof ytPlayerRef.current.unMute === 'function') {
           ytPlayerRef.current.unMute();
         }
-      } catch (err) { }
+      } catch { /* ignore */ }
     }
     onVolumeChange?.(e);
-  }, [isVideoMode, onVolumeChange]);
+  }, [isVideoMode, volume, onVolumeChange]);
 
   const handleDockToggleMute = useCallback((e) => {
     e?.stopPropagation?.();
@@ -271,8 +280,12 @@ export default function FullScreenPlayer({
 
     let slot = document.getElementById('bitchord-yt-player-slot');
     if (!slot && ytSlotContainerRef.current) {
-      ytSlotContainerRef.current.innerHTML = '<div id="bitchord-yt-player-slot" style="width:100%;height:100%;"></div>';
-      slot = document.getElementById('bitchord-yt-player-slot');
+      ytSlotContainerRef.current.replaceChildren();
+      slot = document.createElement('div');
+      slot.id = 'bitchord-yt-player-slot';
+      slot.style.width = '100%';
+      slot.style.height = '100%';
+      ytSlotContainerRef.current.appendChild(slot);
     }
     if (!slot) return;
 
@@ -363,8 +376,8 @@ export default function FullScreenPlayer({
           },
         },
       });
-    } catch (err) {
-      console.warn('[FullScreenPlayer] YouTube Player init error:', err);
+    } catch {
+      // Ignore YT.Player initialization errors
     }
   }, [isVideoMode, trackVideoId]);
 
@@ -415,8 +428,7 @@ export default function FullScreenPlayer({
               ytPlayerRef.current.unloadModule('captions');
               ytPlayerRef.current.unloadModule('cc');
             }
-          } catch (e) {
-            console.warn('[FullScreenPlayer] loadVideoById fallback:', e);
+          } catch {
             setupPlayer();
           }
         } else {
@@ -692,8 +704,10 @@ export default function FullScreenPlayer({
   return (
     <div
       ref={containerRef}
+      data-player-theme={playerTheme.id}
+      style={playerTheme.cssTokens}
       onMouseMove={handleMouseMove}
-      className={`z-[60] fixed inset-0 flex flex-col justify-between bg-black overflow-hidden text-white transition-all duration-300 select-none ${isTheaterMode && isVideoMode && !isControlsVisible ? 'cursor-none' : 'cursor-default'
+      className={`z-[60] fixed inset-0 flex flex-col justify-between bg-[var(--player-bg,#0A0A0C)] overflow-hidden text-[var(--text-primary,#FFFFFF)] transition-all duration-300 motion-reduce:transition-none select-none ${isTheaterMode && isVideoMode && !isControlsVisible ? 'cursor-none' : 'cursor-default'
         }`}
       role="dialog"
       aria-modal="true"
@@ -703,8 +717,9 @@ export default function FullScreenPlayer({
       <MeshBackdrop
         artworkUrl={displayCover}
         fallbackUrl={fallbackCover}
-        palette={currentTrack.palette || ['#582616', '#7C341C', '#A85226', '#2D160F']}
+        palette={currentTrack.palette || playerTheme.fallbackPalette}
         isPlaying={isPlaying}
+        theme={playerTheme}
       />
 
       {/* 2. THEATER MODE FLOATING TOP HEADER OVERLAY (100vw × 100vh) */}
@@ -719,8 +734,9 @@ export default function FullScreenPlayer({
               alt={currentTrack.title}
               className="shadow-md border border-white/20 rounded-lg w-10 h-10 object-cover shrink-0"
               onError={(e) => {
-                if (trackVideoId) {
-                  e.currentTarget.src = `https://i.ytimg.com/vi/${trackVideoId}/hqdefault.jpg`;
+                const safeThumb = getYouTubeThumbnailUrl(trackVideoId);
+                if (safeThumb && e.currentTarget.src !== safeThumb) {
+                  e.currentTarget.src = safeThumb;
                 }
               }}
             />
@@ -939,21 +955,42 @@ export default function FullScreenPlayer({
               />
 
               {!isVideoMode ? (
-                /* Main Artwork */
-                <div
-                  className={`relative w-full h-full rounded-2xl overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.65)] border border-white/10 transition-transform duration-500 ease-[cubic-bezier(0.34,1.3,0.64,1)] ${isPlaying ? 'scale-100' : 'scale-[0.93]'
+                /* Main Artwork (themed per ytm-rs preset) */
+                <div className={playerTheme.artwork.containerClass || ''}>
+                  <div
+                    style={{ boxShadow: 'var(--art-shadow, 0 20px 50px rgba(0,0,0,0.65))' }}
+                    className={`relative w-full aspect-square ${playerTheme.artwork.radiusClass} overflow-hidden border border-white/10 transition-transform duration-500 motion-reduce:transition-none ease-[cubic-bezier(0.34,1.3,0.64,1)] ${
+                      playerTheme.artwork.shape === 'circle'
+                        ? `vinyl-spin ${isPlaying ? 'vinyl-spin--playing' : ''}`
+                        : isPlaying
+                        ? 'scale-100'
+                        : 'scale-[0.94]'
                     }`}
-                >
-                  <img
-                    src={displayCover}
-                    alt={currentTrack?.title || 'Track Artwork'}
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      if (trackVideoId) {
-                        e.currentTarget.src = `https://i.ytimg.com/vi/${trackVideoId}/hqdefault.jpg`;
-                      }
-                    }}
-                  />
+                  >
+                    <img
+                      src={displayCover}
+                      alt={currentTrack?.title || 'Track Artwork'}
+                      className={`w-full h-full object-cover ${
+                        playerTheme.artwork.grayscale ? 'grayscale contrast-110' : ''
+                      }`}
+                      onError={(e) => {
+                        const safeThumb = getYouTubeThumbnailUrl(trackVideoId);
+                        if (safeThumb && e.currentTarget.src !== safeThumb) {
+                          e.currentTarget.src = safeThumb;
+                        }
+                      }}
+                    />
+                    {playerTheme.artwork.showVinylSpindle && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                      >
+                        <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/75 border-2 border-white/25 shadow-inner flex items-center justify-center">
+                          <div className="w-3.5 h-3.5 rounded-full bg-[#141416] border border-white/30" />
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ) : (
                 /* Official Music Video Screen (NO YT CONTROLS) */
@@ -967,14 +1004,14 @@ export default function FullScreenPlayer({
                     <div ref={ytSlotContainerRef} className="w-full h-full pointer-events-none">
                       <div id="bitchord-yt-player-slot" className="w-full h-full" />
                     </div>
-                  ) : (
+                  ) : trackVideoId ? (
                     <iframe
-                      src={`https://www.youtube-nocookie.com/embed/${trackVideoId}?autoplay=1&start=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&cc_load_policy=0&cc_lang_pref=none`}
+                      src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(trackVideoId)}?autoplay=1&start=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&cc_load_policy=0&cc_lang_pref=none`}
                       title={currentTrack?.title || 'Music Video'}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                       className="border-0 w-full h-full pointer-events-none"
                     />
-                  )}
+                  ) : null}
 
                   {/* Custom Glass Click-to-Play/Pause Overlay - NO YOUTUBE CONTROLS */}
                   <div
@@ -1142,6 +1179,7 @@ export default function FullScreenPlayer({
                       }}
                       songTitle={currentTrack.title}
                       songArtist={currentTrack.artist}
+                      theme={playerTheme}
                     />
                   </div>
                 </div>
@@ -1193,10 +1231,8 @@ export default function FullScreenPlayer({
                       </div>
                     ) : (
                       queue.map((track, i) => {
-                        const trackVid = track.videoId || (track.id && !track.id.startsWith('song-') ? track.id : null);
-                        const itemCover = track.cover && !track.cover.includes('cream-mw2')
-                          ? track.cover
-                          : (trackVid ? `https://i.ytimg.com/vi/${trackVid}/hqdefault.jpg` : 'https://i.ytimg.com/vi/QWfHUU4tz5c/hqdefault.jpg');
+                        const trackVid = extractYouTubeVideoId(track);
+                        const itemCover = resolveTrackCover(track);
                         const isCurrent = (track.id || track.videoId) === (currentTrack.id || currentTrack.videoId);
                         return (
                           <div
@@ -1212,8 +1248,9 @@ export default function FullScreenPlayer({
                               alt={track.title}
                               className="border border-white/10 rounded-lg w-10 h-10 object-cover shrink-0"
                               onError={(e) => {
-                                if (trackVid) {
-                                  e.currentTarget.src = `https://i.ytimg.com/vi/${trackVid}/hqdefault.jpg`;
+                                const safeThumb = getYouTubeThumbnailUrl(trackVid);
+                                if (safeThumb && e.currentTarget.src !== safeThumb) {
+                                  e.currentTarget.src = safeThumb;
                                 }
                               }}
                             />
@@ -1372,6 +1409,73 @@ export default function FullScreenPlayer({
           onMouseEnter={() => setIsVolumeHovered(true)}
           onMouseLeave={() => setIsVolumeHovered(false)}
         >
+          {/* Theme Switcher Button & Popover (9 ytm-rs themes) */}
+          <div className="relative">
+            <button
+              onClick={() => setIsThemeMenuOpen((prev) => !prev)}
+              className={`flex justify-center items-center rounded-full w-8 sm:w-9 h-8 sm:h-9 backdrop-blur-md transition-all active:scale-95 cursor-pointer ${
+                isThemeMenuOpen
+                  ? 'bg-white/25 text-white shadow-sm ring-1 ring-white/30'
+                  : 'bg-white/10 text-white/70 hover:text-white hover:bg-white/15'
+              }`}
+              title={`Theme: ${playerTheme.label}`}
+              aria-label="Choose Player Theme"
+              aria-expanded={isThemeMenuOpen}
+              aria-haspopup="listbox"
+            >
+              <RiPaletteLine className="w-4 h-4" />
+            </button>
+
+            {isThemeMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="Player Themes"
+                className="absolute bottom-12 right-0 z-50 w-72 sm:w-80 p-3 rounded-2xl bg-[#141418]/95 backdrop-blur-2xl border border-white/15 shadow-2xl"
+              >
+                <div className="flex items-center justify-between px-1.5 pb-2 mb-2 border-b border-white/10">
+                  <span className="text-xs font-semibold text-white/90">Player Theme</span>
+                  <span className="text-[11px] text-white/50">{playerTheme.label}</span>
+                </div>
+                <div className="grid grid-cols-1 gap-1 max-h-72 overflow-y-auto scrollbar-none">
+                  {PLAYER_THEME_LIST.map((themeItem) => {
+                    const isSelected = themeItem.id === playerTheme.id;
+                    return (
+                      <button
+                        key={themeItem.id}
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          dispatch(setPlayerTheme(themeItem.id));
+                          setIsThemeMenuOpen(false);
+                        }}
+                        className={`flex items-center justify-between w-full px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-white/15 text-white'
+                            : 'hover:bg-white/10 text-white/75'
+                        }`}
+                      >
+                        <div className="flex items-center space-x-2.5 min-w-0">
+                          <span
+                            aria-hidden="true"
+                            className="w-4 h-4 rounded-full shrink-0 border border-white/25"
+                            style={{
+                              background: `linear-gradient(135deg, ${themeItem.fallbackPalette[0]}, ${themeItem.cssTokens['--accent']})`,
+                            }}
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold truncate">{themeItem.label}</p>
+                            <p className="text-[10px] text-white/50 truncate">{themeItem.description}</p>
+                          </div>
+                        </div>
+                        {isSelected && <RiCheckLine className="w-4 h-4 text-white shrink-0 ml-2" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Lyrics Button */}
           <button
             onClick={handleToggleLyrics}

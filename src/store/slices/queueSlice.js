@@ -11,7 +11,9 @@ export const queueSlice = createSlice({
   initialState,
   reducers: {
     setQueue: (state, action) => {
-      state.queue = Array.isArray(action.payload) ? action.payload : [];
+      state.queue = Array.isArray(action.payload)
+        ? action.payload.filter((t) => t && typeof t === 'object')
+        : [];
     },
     addToQueue: (state, action) => {
       if (action.payload) {
@@ -28,7 +30,9 @@ export const queueSlice = createSlice({
       state.queue = [];
     },
     setHistoryList: (state, action) => {
-      state.historyList = Array.isArray(action.payload) ? action.payload : [];
+      state.historyList = Array.isArray(action.payload)
+        ? action.payload.filter((t) => t && typeof t === 'object')
+        : [];
     },
     addToHistory: (state, action) => {
       if (!action.payload) return;
@@ -40,7 +44,14 @@ export const queueSlice = createSlice({
     },
     setTrackLyrics: (state, action) => {
       const { trackKey, lyrics } = action.payload || {};
-      if (trackKey) {
+      if (
+        typeof trackKey === 'string' &&
+        trackKey.length > 0 &&
+        trackKey !== '__proto__' &&
+        trackKey !== 'constructor' &&
+        trackKey !== 'prototype' &&
+        Array.isArray(lyrics)
+      ) {
         state.liveLyrics[trackKey] = lyrics;
       }
     },

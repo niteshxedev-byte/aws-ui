@@ -259,3 +259,28 @@ blockquote {
     background: rgba(255, 255, 255, 0.06);
   }
 }
+
+/* Spinning Record theme vinyl rotation (opt-in motion only) */
+@keyframes vinyl-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.vinyl-spin {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vinyl-spin {
+    animation: vinyl-rotate 22s linear infinite;
+    animation-play-state: paused;
+  }
+
+  .vinyl-spin--playing {
+    animation-play-state: running;
+  }
+}

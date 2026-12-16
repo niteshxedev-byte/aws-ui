@@ -9,11 +9,17 @@ export const favoritesSlice = createSlice({
   initialState,
   reducers: {
     setFavoriteIds: (state, action) => {
-      state.favoriteIds = Array.isArray(action.payload) ? action.payload : [];
+      if (!Array.isArray(action.payload)) {
+        state.favoriteIds = [];
+        return;
+      }
+      state.favoriteIds = Array.from(
+        new Set(action.payload.filter((id) => typeof id === 'string' && id.trim().length > 0))
+      );
     },
     toggleFavoriteId: (state, action) => {
       const id = action.payload;
-      if (!id) return;
+      if (typeof id !== 'string' || !id.trim()) return;
       const index = state.favoriteIds.indexOf(id);
       if (index >= 0) {
         state.favoriteIds.splice(index, 1);
@@ -23,7 +29,7 @@ export const favoritesSlice = createSlice({
     },
     addFavoriteId: (state, action) => {
       const id = action.payload;
-      if (id && !state.favoriteIds.includes(id)) {
+      if (typeof id === 'string' && id.trim() && !state.favoriteIds.includes(id)) {
         state.favoriteIds.push(id);
       }
     },

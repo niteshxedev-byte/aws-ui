@@ -1,7 +1,7 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
 
 export function getStreamUrl(videoId) {
-  return `${API_BASE}/music/stream/${videoId}`;
+  return `${API_BASE}/music/stream/${encodeURIComponent(String(videoId || ''))}`;
 }
 
 // ==========================================
@@ -527,7 +527,7 @@ export async function createPlaylist(name, userId) {
 
 export async function addTrackToPlaylist(playlistId, track, userId) {
   try {
-    const res = await fetch(`${API_BASE}/library/playlists/${playlistId}/tracks`, {
+    const res = await fetch(`${API_BASE}/library/playlists/${encodeURIComponent(playlistId)}/tracks`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -546,7 +546,7 @@ export async function addTrackToPlaylist(playlistId, track, userId) {
 
 export async function deletePlaylist(playlistId, userId) {
   try {
-    const res = await fetch(`${API_BASE}/library/playlists/${playlistId}`, {
+    const res = await fetch(`${API_BASE}/library/playlists/${encodeURIComponent(playlistId)}`, {
       method: 'DELETE',
       headers: getAuthHeaders(userId),
     });
@@ -559,7 +559,7 @@ export async function deletePlaylist(playlistId, userId) {
 
 export async function removeTrackFromPlaylist(playlistId, songId, userId) {
   try {
-    const res = await fetch(`${API_BASE}/library/playlists/${playlistId}/tracks/${encodeURIComponent(songId)}`, {
+    const res = await fetch(`${API_BASE}/library/playlists/${encodeURIComponent(playlistId)}/tracks/${encodeURIComponent(songId)}`, {
       method: 'DELETE',
       headers: getAuthHeaders(userId),
     });
@@ -575,16 +575,23 @@ export async function removeTrackFromPlaylist(playlistId, songId, userId) {
 // ==========================================
 // Party / Listen Together APIs
 // ==========================================
+function generateSecureId(prefix) {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}`;
+}
+
 export function getOrCreateDeviceId() {
   try {
     let id = sessionStorage.getItem('bitchord_device_id');
     if (!id) {
-      id = 'tab_' + Math.random().toString(36).substring(2, 9) + '_' + Date.now().toString(36);
+      id = generateSecureId('tab');
       sessionStorage.setItem('bitchord_device_id', id);
     }
     return id;
   } catch {
-    return 'tab_' + Math.random().toString(36).substring(2, 9);
+    return generateSecureId('tab');
   }
 }
 
@@ -594,12 +601,12 @@ export function getCurrentUserId() {
   try {
     let guestId = localStorage.getItem('bitchord_guest_id');
     if (!guestId) {
-      guestId = 'guest_' + Math.random().toString(36).substring(2, 9);
+      guestId = generateSecureId('guest');
       localStorage.setItem('bitchord_guest_id', guestId);
     }
     return guestId;
   } catch {
-    return 'user-local-1';
+    return 'guest';
   }
 }
 
@@ -723,15 +730,13 @@ export function createPartySocket(code, token, onMessage, onOpen, onClose) {
 
   try {
     ws = new WebSocket(wsUrl, protocols);
-  } catch (err) {
-    console.warn('[PartySocket] Failed to construct WebSocket for', wsUrl, err);
+  } catch {
     onClose?.();
     return null;
   }
 
   ws.onopen = () => {
     hasOpened = true;
-    console.log('[PartySocket] Connected to', wsUrl);
     onOpen?.();
   };
 
@@ -739,32 +744,28 @@ export function createPartySocket(code, token, onMessage, onOpen, onClose) {
     try {
       const data = JSON.parse(event.data);
       onMessage?.(data);
-    } catch (e) {
-      console.warn('[PartySocket] parse error:', e);
+    } catch {
+      // Ignore malformed WebSocket frames
     }
   };
 
-  ws.onerror = (err) => {
-    console.log(err.message)
-    console.warn('[PartySocket] WebSocket error on', wsUrl);
+  ws.onerror = () => {
     // If the proxy failed to connect and we are on a LAN IP (not port 5000), try fallback directly to port 5000
     if (!hasOpened && typeof window !== 'undefined' && window.location.port !== '5000') {
       const directProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const directUrl = `${directProto}//${window.location.hostname}:5000/ws/parties/${encodeURIComponent(code)}${tokenQuery}`;
-      console.log('[PartySocket] Trying direct fallback to', directUrl);
       try {
         const fallbackWs = new WebSocket(directUrl, protocols);
         fallbackWs.onopen = () => {
           hasOpened = true;
-          console.log('[PartySocket] Fallback connected to', directUrl);
           onOpen?.();
         };
         fallbackWs.onmessage = ws.onmessage;
         fallbackWs.onerror = () => onClose?.();
         fallbackWs.onclose = () => onClose?.();
         return fallbackWs;
-      } catch (fbErr) {
-        console.warn('[PartySocket] Fallback error:', fbErr);
+      } catch {
+        onClose?.();
       }
     }
   };

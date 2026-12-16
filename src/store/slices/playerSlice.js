@@ -28,13 +28,21 @@ export const playerSlice = createSlice({
       state.isPlaying = action.payload;
     },
     setCurrentTime: (state, action) => {
-      state.currentTime = action.payload;
+      const time = Number(action.payload);
+      if (Number.isFinite(time) && time >= 0) {
+        state.currentTime = time;
+      }
     },
     setDuration: (state, action) => {
-      state.duration = action.payload;
+      const dur = Number(action.payload);
+      if (Number.isFinite(dur) && dur >= 0) {
+        state.duration = dur;
+      }
     },
     setVolume: (state, action) => {
-      state.volume = Math.max(0, Math.min(100, action.payload));
+      const vol = Number(action.payload);
+      if (!Number.isFinite(vol)) return;
+      state.volume = Math.max(0, Math.min(100, vol));
       if (state.volume > 0 && state.isMuted) {
         state.isMuted = false;
       }
