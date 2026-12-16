@@ -330,7 +330,7 @@ function FullScreenPlayer({
     }
     if (!slot) return;
 
-    const startSec = Math.floor(videoStartTimeRef.current || currentTimeRef.current || 0);
+    const startSec = Math.floor(videoStartTimeRef.current || getPlaybackTime() || 0);
 
     try {
       ytPlayerRef.current = new window.YT.Player('bitchord-yt-player-slot', {
